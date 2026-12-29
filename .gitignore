@@ -3,9 +3,7 @@
 !/assets/README.md
 
 # Recompiled game code: generated from assets/ at build time by `rexglue codegen`.
-# rexglue.cmake is project boilerplate written by `rexglue init` and contains no game code.
 /generated/*
-!/generated/rexglue.cmake
 
 # Copy of the disc or Title Update 1 hints, chosen at configure time (CMakeLists.txt).
 /config/ao4_main_functions_active.toml
@@ -19,9 +17,20 @@
 /settings/*.local.toml
 *.log
 
+# Android build artifacts and staged native binaries / SDK clones
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/libs/*.jar
+/android/app/src/main/jniLibs/
+/thirdparty/libadrenotools/
+
 # Editors and tools.
 /.vs/
 /.vscode/
+/.idea/
+*.iml
 *.rdc
 
 # Optional Title Update 1 package and DLC packages from the user's console (see BUILDING.md).

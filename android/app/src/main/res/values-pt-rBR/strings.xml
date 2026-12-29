@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AO2: TDC Recomp</string>
+    <string name="app_subtitle">THE DEVIL\'S CARTEL • REXGLUE 0.16.1 MOBILE</string>
+
+    <!-- Main Launcher -->
+    <string name="btn_play">INICIAR OPERAÇÃO</string>
+    <string name="btn_play_preview">TESTAR HUD TÁTICO &amp; GIROSCÓPIO</string>
+    <string name="btn_setup_required">CONFIGURAR DADOS DO JOGO</string>
+    <string name="lang_toggle_label">PT-BR / EN</string>
+    <string name="section_presets">PERFIL DE DESEMPENHO</string>
+    <string name="section_modules">CENTRAL TÁTICA</string>
+
+    <string name="preset_battery">BATERIA 30</string>
+    <string name="preset_battery_sub">480p • 30 FPS • Frio</string>
+    <string name="preset_balanced">EQUILIBRADO</string>
+    <string name="preset_balanced_sub">540p • 30 FPS • FXAA</string>
+    <string name="preset_perf40">120Hz 40 FPS</string>
+    <string name="preset_perf40_sub">540p • 40 FPS • Fluido</string>
+    <string name="preset_max60">MÁX 60 FPS</string>
+    <string name="preset_max60_sub">540p–720p • 60 FPS</string>
+
+    <string name="card_game_data">Dados do Jogo &amp; ISO</string>
+    <string name="card_game_data_sub">Extrair ISO, validar XEX, TU1 e Pack HD</string>
+    <string name="card_graphics">Gráficos &amp; Desempenho</string>
+    <string name="card_graphics_sub">Resolução, FPS, Vulkan e ADPF</string>
+    <string name="card_drivers">Driver Vulkan &amp; GPU</string>
+    <string name="card_drivers_sub">Adreno Turnip, Mali e Xclipse</string>
+    <string name="card_controls">Controles, HUD &amp; Giro</string>
+    <string name="card_controls_sub">Layouts táticos, giroscópio e gamepad</string>
+    <string name="card_saves">Backups de Saves</string>
+    <string name="card_saves_sub">Snapshots, restaurar e exportar</string>
+    <string name="card_diagnostics">Diagnóstico &amp; Logs</string>
+    <string name="card_diagnostics_sub">Perfil da GPU, crashes e relatórios</string>
+
+    <string name="status_ready">PRONTO PARA OPERAÇÃO</string>
+    <string name="status_missing_data">ARQUIVOS DO JOGO PENDENTES</string>
+    <string name="status_shell_mode">MODO SHELL UI (FALTA libao2dc.so)</string>
+    <string name="status_tu1_ok">TU1 Verificado</string>
+    <string name="status_tu1_missing">TU1 Ausente</string>
+    <string name="status_hd_on">Pack HD: Montado In-Place</string>
+    <string name="status_hd_off">Pack HD: Desativado / Ausente</string>
+
+    <!-- Game Setup -->
+    <string name="title_game_setup">Dados do Jogo, ISO e Title Update 1</string>
+    <string name="btn_import_iso">Extrair ISO de Xbox 360</string>
+    <string name="btn_pick_folder">Importar Pasta Extraída</string>
+    <string name="btn_import_tu1">Importar Title Update 1</string>
+    <string name="btn_import_dlc">Adicionar Pacote DLC (.stfs)</string>
+    <string name="btn_reverify">Verificar Hashes SHA-256</string>
+    <string name="toggle_hd_pack">Montar Pack de Texturas HD (1,4 GB) in-place (sem duplicar)</string>
+    <string name="msg_legal_notice">Nenhum arquivo protegido do jogo está incluído. Forneça sua própria cópia legal (ISO ou dump do disco) de Army of Two: The Devil\'s Cartel de Xbox 360 e o Title Update 1.</string>
+    <string name="msg_verifying">Verificando arquivos do jogo e hashes SHA-256…</string>
+    <string name="msg_extracting_iso">Extraindo ISO de Xbox 360…</string>
+    <string name="msg_cancel">Cancelar</string>
+
+    <!-- Graphics & Performance -->
+    <string name="title_graphics">Gráficos &amp; Desempenho</string>
+    <string name="opt_resolution">Resolução Interna</string>
+    <string name="opt_fps_target">Taxa de Quadros Alvo (FPS)</string>
+    <string name="opt_post_aa">Anti-Aliasing / Pós-Processamento</string>
+    <string name="opt_anisotropy">Filtragem Anisotrópica</string>
+    <string name="opt_fill_screen">Preencher Tela (Widescreen / Notch)</string>
+    <string name="opt_ssao_fix">Corrigir SSAO Xenos (Mais FPS + Sem Sombras Quebradas)</string>
+    <string name="opt_async_occlusion">Oclusão Assíncrona (Remove Engasgos em Flares)</string>
+    <string name="opt_async_shaders">Compilação Assíncrona de Shaders e Pipelines Vulkan</string>
+    <string name="opt_big_core_adpf">Afinidade em Núcleos Big/Prime + Android ADPF</string>
+    <string name="opt_perf_hud">Mostrar HUD de Desempenho (FPS / 1% Low / Temp)</string>
+    <string name="opt_audio_latency">Buffer de Áudio Estéreo de Baixa Latência</string>
+    <string name="opt_catchup_steps">Passos de Catch-Up de Quadro (Estabilidade em 60 FPS)</string>
+    <string name="btn_save_settings">Aplicar e Salvar ao2dc.toml</string>
+    <string name="msg_settings_saved">Configurações salvas e ao2dc.toml atualizado.</string>
+
+    <!-- Driver Manager -->
+    <string name="title_drivers">Driver Vulkan &amp; Otimização Multi-GPU</string>
+    <string name="btn_use_system_vulkan">Usar Driver Vulkan do Sistema</string>
+    <string name="btn_import_turnip">Importar Driver Turnip Customizado (.zip)</string>
+    <string name="opt_tu_sysmem">Adreno Turnip: Forçar Sysmem (Corrige Artefatos em 7xx)</string>
+    <string name="opt_tu_noconform">Adreno Turnip: Modo Rápido Noconform (+FPS)</string>
+    <string name="opt_mali_vs_expand">Mali/Immortalis: Expansão de Primitivas no Vertex Shader</string>
+    <string name="opt_xclipse_dynrender">Xclipse (AMD RDNA): Dynamic Rendering + Mailbox</string>
+
+    <!-- Controls & HUD -->
+    <string name="title_controls">Controles, HUD Tático &amp; Giroscópio</string>
+    <string name="opt_touch_preset">Preset de Controles na Tela</string>
+    <string name="opt_touch_opacity">Opacidade do HUD</string>
+    <string name="opt_hip_sens">Sensibilidade da Câmera (Livre / Hip-Fire)</string>
+    <string name="opt_ads_sens">Sensibilidade da Mira (ADS / LT)</string>
+    <string name="opt_ads_toggle">Mira ADS por Toque (Tocar LT fixa a mira)</string>
+    <string name="opt_auto_sprint">Auto-Corrida (Roadie Run) na Borda do Analógico</string>
+    <string name="opt_invert_y">Inverter Eixo Y da Câmera</string>
+    <string name="opt_gyro_mode">Modo de Mira por Giroscópio</string>
+    <string name="opt_gyro_sens">Sensibilidade do Giroscópio</string>
+    <string name="opt_haptics">Vibração do Controle → Retorno Háptico no Celular</string>
+    <string name="opt_auto_hide_hud">Ocultar HUD Touch ao Usar Controle Físico</string>
+    <string name="btn_open_layout_editor">Abrir Editor Interativo de Layout na Tela</string>
+    <string name="btn_reset_layout">Restaurar Posições Padrão do Preset</string>
+
+    <!-- Saves -->
+    <string name="title_saves">Gerenciador de Backups de Saves</string>
+    <string name="btn_create_backup">Criar Snapshot Agora</string>
+    <string name="btn_restore">Restaurar</string>
+    <string name="btn_delete">Excluir</string>
+    <string name="msg_no_backups">Nenhum backup de save ainda. Toque em "Criar Snapshot Agora" após jogar.</string>
+
+    <!-- Diagnostics -->
+    <string name="title_diagnostics">Diagnóstico de Hardware &amp; Logs</string>
+    <string name="btn_copy_report">Copiar Relatório de Diagnóstico</string>
+    <string name="btn_clear_crash">Limpar Último Log de Crash</string>
+    <string name="msg_copied">Relatório copiado para a área de transferência.</string>
+
+    <!-- In-Game Tactical HUD / Drawer -->
+    <string name="hud_mode_combat">COMBATE</string>
+    <string name="hud_mode_menu">MENU</string>
+    <string name="hud_edit_layout">Editar Layout HUD</string>
+    <string name="hud_edit_save">SALVAR LAYOUT</string>
+    <string name="hud_edit_reset">RESETAR</string>
+    <string name="hud_edit_done">CONCLUIR</string>
+    <string name="hud_quick_save">Backup Rápido de Save</string>
+    <string name="hud_toggle_perf">HUD de FPS</string>
+    <string name="hud_toggle_gyro">Mira Giroscópio</string>
+    <string name="hud_mute_audio">Silenciar Áudio</string>
+    <string name="hud_exit_game">Sair para o Launcher</string>
+    <string name="hud_demo_banner">PRÉVIA INTERATIVA DO HUD TÁTICO • COMPILE libao2dc.so PARA RODAR O JOGO</string>
+</resources>

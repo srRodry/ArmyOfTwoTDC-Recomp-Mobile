@@ -1,0 +1,58 @@
+name: AO2DC Mobile CI
+
+on:
+  push:
+    branches: [ main, android-mobile-v2 ]
+  pull_request:
+    branches: [ main, android-mobile-v2 ]
+
+jobs:
+  verify-sdk-patches:
+    name: Verify ReXGlue v0.16.1 Patches
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone pristine ReXGlue v0.16.1 and check patch series
+        run: |
+          git clone --depth 1 --branch v0.16.1 https://github.com/rexglue/rexglue-sdk.git /tmp/rexglue-sdk
+          for p in thirdparty/patches/*.patch; do
+            echo "Checking $p"
+            git -C /tmp/rexglue-sdk apply --check "$GITHUB_WORKSPACE/$p"
+            git -C /tmp/rexglue-sdk apply "$GITHUB_WORKSPACE/$p"
+          done
+          git -C /tmp/rexglue-sdk diff --stat
+
+  cpp-host-tests:
+    name: C++ Host Tests (SaveStore)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang, CMake, Ninja
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
+      - name: Configure, build, and run ao2dc_save_store_test
+        run: |
+          cmake -S . -B build-tests -G Ninja -DAO2DC_TESTS_ONLY=ON \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build-tests
+          ctest --test-dir build-tests --output-on-failure
+
+  android-apk-and-tests:
+    name: Android Unit Tests & Debug APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Run Android unit tests and build Debug APK shell
+        working-directory: android
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -Pao2dcSkipNativeCheck=true
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ao2dc-mobile-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

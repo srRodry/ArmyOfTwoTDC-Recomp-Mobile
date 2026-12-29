@@ -1,10 +1,9 @@
-// save_store_test.cpp - exercises src/save_store.cpp on disposable folders.
-// Build and run (from the project folder, with clang on PATH):
-//   clang++ -std=c++20 -O1 tests/save_store_test.cpp src/save_store.cpp -o save_store_test.exe
-// (also covers the SDK's header-only save gate, thirdparty/rexglue-sdk/include/rex/system/xam/save_gate.h)
-//   save_store_test.exe
+// save_store_test.cpp - exercises src/save_store.cpp and src/save_gate.h on disposable folders.
+// Build and run (Linux/macOS/Windows, with clang++):
+//   clang++ -std=c++20 -O1 tests/save_store_test.cpp src/save_store.cpp -pthread -o save_store_test
+//   ./save_store_test
 #include "../src/save_store.h"
-#include "../thirdparty/rexglue-sdk/include/rex/system/xam/save_gate.h"
+#include "../src/save_gate.h"
 
 #include <atomic>
 #include <chrono>
@@ -15,7 +14,9 @@
 #include <sstream>
 #include <thread>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 using namespace ao2dc::saves;
 
@@ -133,9 +134,14 @@ int main() {
   {
     const fs::path d = DefaultBackupsRoot();
     const std::string s = d.generic_string();
+#ifdef _WIN32
     Check(s.size() > 30 && s.find("/BrewSparrow/ArmyOfTwoTDC/Backups") == s.size() - 33,
           "Saved Games\\BrewSparrow\\ArmyOfTwoTDC\\Backups: " + d.string());
     Check(s.find("Saved Games") != std::string::npos, "resolved through the Saved Games known folder");
+#else
+    Check(!s.empty() && s.find("backups") != std::string::npos,
+          "POSIX/Android default backups folder: " + d.string());
+#endif
   }
 
   std::printf("backup, listing, verification\n");
@@ -400,22 +406,35 @@ int main() {
     MakeUser(user, 5);
     const auto now = Snapshot(user);
     const size_t before = CountDirs(backups);
+#ifdef _WIN32
     HANDLE hold = INVALID_HANDLE_VALUE;
+#else
+    fs::path locked_dir;
+#endif
     fs::path held_file;
     Context c = Ctx(user, backups);
     c.fault = [&](const std::string& point) {
       if (point == "commit:7")
         throw std::runtime_error("simulated failure during the swap");
-      if (point == "rollback:0") {  // a moved-aside save is held open without sharing: it cannot be moved back
+      if (point == "rollback:0") {  // prevent rollback from moving the file back
         for (const auto& e : fs::directory_iterator(user / ".ao2dc"))
           if (e.path().filename().string().rfind("restore-", 0) == 0) {
             held_file = e.path() / "pre" / "achievements" / "454109AB.toml";
+#ifdef _WIN32
             hold = CreateFileW(held_file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+#else
+            locked_dir = e.path() / "pre" / "achievements";
+            fs::permissions(locked_dir, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+#endif
           }
       }
     };
     Result rr = RestoreBackup(c, b1.id);
+#ifdef _WIN32
     Check(hold != INVALID_HANDLE_VALUE, "(test) the moved-aside file is held open");
+#else
+    Check(!locked_dir.empty(), "(test) the moved-aside directory is write-protected");
+#endif
     Check(!rr.ok && rr.unresolved, "a rollback that fails is reported as failed and unresolved");
     Check(rr.message.find("could NOT") != std::string::npos && rr.message.find("your previous saved progress was put back") == std::string::npos,
           "it does not claim the previous saves were put back: " + rr.message.substr(0, 120));
@@ -436,7 +455,11 @@ int main() {
       claims = claims || l.find("your previous saved progress was put back") != std::string::npos;
     Check(!claims && UnresolvedRecovery(user).size() == 1 && ListPending(user).size() == 1 && CountDirs(backups) == before + 1,
           "launch retries, does not claim success and runs no queued item");
+#ifdef _WIN32
     CloseHandle(hold);
+#else
+    fs::permissions(locked_dir, fs::perms::owner_all, fs::perm_options::replace);
+#endif
     lines = RunLaunchTasks(Ctx(user, backups));  // the holder is gone
     Check(UnresolvedRecovery(user).empty() && Snapshot(user) == now, "once the file is free the next launch restores the previous saves exactly");
     Check(ListPending(user).empty() && CountDirs(backups) == before + 2, "then the queued item runs");
@@ -455,8 +478,8 @@ int main() {
 
   std::printf("save gate\n");
   {
-    using rex::system::xam::SaveGate;
-    using rex::system::xam::SaveMutationScope;
+    using ao2dc::saves::SaveGate;
+    using ao2dc::saves::SaveMutationScope;
     auto sleep = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
     SaveGate gate;
     bool overlapped = true;

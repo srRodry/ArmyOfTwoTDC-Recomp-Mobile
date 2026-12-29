@@ -6,6 +6,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <map>
@@ -14,6 +15,7 @@
 #include <stdexcept>
 #include <sstream>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -21,17 +23,24 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <bcrypt.h>
 #include <io.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shobjidl.h>
-
-#pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <mutex>
+#include <sys/file.h>
+#include <thread>
+#include <unistd.h>
+#include <unordered_map>
+#endif
 
 namespace ao2dc::saves {
 
@@ -57,10 +66,18 @@ std::string Narrow(const fs::path& p) {
   return p.string();
 }
 
+inline void ToUtcTm(std::time_t t, std::tm* out) {
+#ifdef _WIN32
+  gmtime_s(out, &t);
+#else
+  gmtime_r(&t, out);
+#endif
+}
+
 std::string NowUtc() {
   const std::time_t t = std::time(nullptr);
   std::tm tm{};
-  gmtime_s(&tm, &t);
+  ToUtcTm(t, &tm);
   char buf[32];
   std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
   return buf;
@@ -69,7 +86,7 @@ std::string NowUtc() {
 std::string StampForId() {
   const std::time_t t = std::time(nullptr);
   std::tm tm{};
-  gmtime_s(&tm, &t);
+  ToUtcTm(t, &tm);
   char buf[32];
   std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tm);
   return buf;
@@ -126,43 +143,143 @@ bool IsReservedName(std::string name) {
   return std::any_of(std::begin(names), std::end(names), [&](const char* n) { return name == n; });
 }
 
-// ---- SHA-256 (Windows CNG) ----------------------------------------------------------------
+// ---- SHA-256 (portable FIPS 180-4, zero external dependencies) ----------------------------
 
 class Sha256 {
  public:
-  Sha256() {
-    if (BCryptOpenAlgorithmProvider(&alg_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-      alg_ = nullptr;
-    if (alg_ && BCryptCreateHash(alg_, &hash_, nullptr, 0, nullptr, 0, 0) != 0)
-      hash_ = nullptr;
+  Sha256() { Reset(); }
+
+  void Reset() {
+    state_[0] = 0x6a09e667u;
+    state_[1] = 0xbb67ae85u;
+    state_[2] = 0x3c6ef372u;
+    state_[3] = 0xa54ff53au;
+    state_[4] = 0x510e527fu;
+    state_[5] = 0x9b05688cu;
+    state_[6] = 0x1f83d9abu;
+    state_[7] = 0x5be0cd19u;
+    total_bits_ = 0;
+    buf_len_ = 0;
   }
-  ~Sha256() {
-    if (hash_)
-      BCryptDestroyHash(hash_);
-    if (alg_)
-      BCryptCloseAlgorithmProvider(alg_, 0);
-  }
+
   void Update(const void* data, size_t size) {
-    if (hash_)
-      BCryptHashData(hash_, static_cast<PUCHAR>(const_cast<void*>(data)), ULONG(size), 0);
+    const auto* p = static_cast<const uint8_t*>(data);
+    total_bits_ += static_cast<uint64_t>(size) * 8u;
+    while (size > 0) {
+      const size_t take = std::min(size, sizeof(buf_) - buf_len_);
+      std::memcpy(buf_ + buf_len_, p, take);
+      buf_len_ += take;
+      p += take;
+      size -= take;
+      if (buf_len_ == sizeof(buf_)) {
+        Transform(buf_);
+        buf_len_ = 0;
+      }
+    }
   }
+
   std::string Final() {
-    UCHAR digest[32] = {};
-    if (hash_)
-      BCryptFinishHash(hash_, digest, sizeof(digest), 0);
+    buf_[buf_len_++] = 0x80u;
+    if (buf_len_ > 56) {
+      std::memset(buf_ + buf_len_, 0, sizeof(buf_) - buf_len_);
+      Transform(buf_);
+      buf_len_ = 0;
+    }
+    std::memset(buf_ + buf_len_, 0, 56 - buf_len_);
+    for (int i = 0; i < 8; ++i) {
+      buf_[56 + i] = static_cast<uint8_t>((total_bits_ >> (56 - 8 * i)) & 0xFFu);
+    }
+    Transform(buf_);
+
     static const char* digits = "0123456789abcdef";
     std::string s;
-    for (UCHAR b : digest) {
-      s += digits[b >> 4];
-      s += digits[b & 15];
+    s.reserve(64);
+    for (uint32_t w : state_) {
+      for (int i = 3; i >= 0; --i) {
+        const uint8_t b = static_cast<uint8_t>((w >> (8 * i)) & 0xFFu);
+        s += digits[b >> 4];
+        s += digits[b & 15];
+      }
     }
-    return hash_ ? s : std::string();
+    return s;
   }
 
  private:
-  BCRYPT_ALG_HANDLE alg_ = nullptr;
-  BCRYPT_HASH_HANDLE hash_ = nullptr;
+  static inline uint32_t Rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
+
+  void Transform(const uint8_t block[64]) {
+    static constexpr uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u,
+        0xab1c5ed5u, 0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu,
+        0x9bdc06a7u, 0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu,
+        0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau, 0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu,
+        0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u, 0xa2bfe8a1u, 0xa81a664bu,
+        0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u,
+        0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u,
+        0xc67178f2u};
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+      w[i] = (uint32_t(block[4 * i]) << 24) | (uint32_t(block[4 * i + 1]) << 16) |
+             (uint32_t(block[4 * i + 2]) << 8) | uint32_t(block[4 * i + 3]);
+    }
+    for (int i = 16; i < 64; ++i) {
+      const uint32_t s0 = Rotr(w[i - 15], 7) ^ Rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const uint32_t s1 = Rotr(w[i - 2], 17) ^ Rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
+    uint32_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
+    for (int i = 0; i < 64; ++i) {
+      const uint32_t S1 = Rotr(e, 6) ^ Rotr(e, 11) ^ Rotr(e, 25);
+      const uint32_t ch = (e & f) ^ ((~e) & g);
+      const uint32_t temp1 = h + S1 + ch + k[i] + w[i];
+      const uint32_t S0 = Rotr(a, 2) ^ Rotr(a, 13) ^ Rotr(a, 22);
+      const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+      const uint32_t temp2 = S0 + maj;
+      h = g;
+      g = f;
+      f = e;
+      e = d + temp1;
+      d = c;
+      c = b;
+      b = a;
+      a = temp1 + temp2;
+    }
+    state_[0] += a;
+    state_[1] += b;
+    state_[2] += c;
+    state_[3] += d;
+    state_[4] += e;
+    state_[5] += f;
+    state_[6] += g;
+    state_[7] += h;
+  }
+
+  uint32_t state_[8]{};
+  uint64_t total_bits_ = 0;
+  uint8_t buf_[64]{};
+  size_t buf_len_ = 0;
 };
+
+FILE* OpenBinaryFile(const fs::path& path, bool write) {
+#ifdef _WIN32
+  return _wfopen(path.c_str(), write ? L"wb" : L"rb");
+#else
+  return std::fopen(path.c_str(), write ? "wb" : "rb");
+#endif
+}
+
+bool FlushAndSyncFile(FILE* f) {
+  if (std::fflush(f) != 0)
+    return false;
+#ifdef _WIN32
+  return _commit(_fileno(f)) == 0;
+#else
+  return ::fsync(::fileno(f)) == 0;
+#endif
+}
 
 struct FileStat {
   uint64_t size = 0;
@@ -187,12 +304,12 @@ bool CopyHashed(const fs::path& src, const fs::path& dst, uint64_t* size, std::s
                 std::string* error) {
   std::error_code ec;
   fs::create_directories(dst.parent_path(), ec);
-  FILE* in = _wfopen(src.c_str(), L"rb");
+  FILE* in = OpenBinaryFile(src, false);
   if (!in) {
     *error = "cannot read " + Narrow(src);
     return false;
   }
-  FILE* out = _wfopen(dst.c_str(), L"wb");
+  FILE* out = OpenBinaryFile(dst, true);
   if (!out) {
     fclose(in);
     *error = "cannot write " + Narrow(dst);
@@ -219,7 +336,7 @@ bool CopyHashed(const fs::path& src, const fs::path& dst, uint64_t* size, std::s
     *error = "read failed for " + Narrow(src);
   }
   fclose(in);
-  if (ok && (fflush(out) != 0 || _commit(_fileno(out)) != 0)) {
+  if (ok && !FlushAndSyncFile(out)) {
     ok = false;
     *error = "flush failed for " + Narrow(dst);
   }
@@ -235,11 +352,10 @@ void WriteTextAtomic(const fs::path& path, const std::string& text) {
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
   const fs::path tmp = path.string() + ".tmp";
-  FILE* f = _wfopen(tmp.c_str(), L"wb");
+  FILE* f = OpenBinaryFile(tmp, true);
   if (!f)
     throw std::runtime_error("cannot write " + Narrow(tmp));
-  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && fflush(f) == 0 &&
-                  _commit(_fileno(f)) == 0;
+  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && FlushAndSyncFile(f);
   fclose(f);
   if (!ok)
     throw std::runtime_error("cannot write " + Narrow(tmp));
@@ -764,7 +880,7 @@ std::vector<std::string> RecoverInterrupted(const Context& ctx) {
 // ---- public API ---------------------------------------------------------------------------
 
 std::string Sha256OfFile(const fs::path& file, uint64_t* size_out) {
-  FILE* f = _wfopen(file.c_str(), L"rb");
+  FILE* f = OpenBinaryFile(file, false);
   if (!f) {
     if (size_out)
       *size_out = 0;
@@ -787,7 +903,8 @@ std::string Sha256OfFile(const fs::path& file, uint64_t* size_out) {
 }
 
 fs::path DefaultBackupsRoot() {
-  // Test hook only: lets automated runs keep their backups out of the real Saved Games folder.
+  // Test hook only: lets automated runs keep their backups out of the real save folder.
+#ifdef _WIN32
   wchar_t override_path[MAX_PATH] = {};
   if (GetEnvironmentVariableW(L"AO2DC_TEST_BACKUPS_ROOT", override_path, MAX_PATH) > 0)
     return fs::path(override_path);
@@ -800,6 +917,23 @@ fs::path DefaultBackupsRoot() {
   fs::path p(raw);
   CoTaskMemFree(raw);
   return p / "BrewSparrow" / "ArmyOfTwoTDC" / "Backups";
+#else
+  if (const char* override_env = std::getenv("AO2DC_TEST_BACKUPS_ROOT");
+      override_env != nullptr && override_env[0] != '\0') {
+    return fs::path(override_env);
+  }
+  if (const char* app_dir = std::getenv("REX_APP_DIR"); app_dir != nullptr && app_dir[0] != '\0') {
+    return fs::path(app_dir) / "backups";
+  }
+  if (const char* xdg_data = std::getenv("XDG_DATA_HOME");
+      xdg_data != nullptr && xdg_data[0] != '\0') {
+    return fs::path(xdg_data) / "ao2dc" / "backups";
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    return fs::path(home) / ".local" / "share" / "ao2dc" / "backups";
+  }
+  return fs::path("backups");
+#endif
 }
 
 bool IsAllowedRelativePath(const std::string& rel) {
@@ -1334,15 +1468,46 @@ InstanceLock::InstanceLock(const fs::path& user_root) {
   std::error_code ec;
   fs::create_directories(user_root / kWorkDir, ec);
   const fs::path file = user_root / kWorkDir / "run.lock";
+#ifdef _WIN32
   HANDLE h = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0 /* no sharing */, nullptr, OPEN_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
   handle_ = h == INVALID_HANDLE_VALUE ? nullptr : h;
+#else
+  const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd >= 0) {
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+      handle_ = reinterpret_cast<void*>(static_cast<intptr_t>(fd + 1));
+    } else {
+      ::close(fd);
+    }
+  }
+#endif
 }
 
 InstanceLock::~InstanceLock() {
+#ifdef _WIN32
   if (handle_)
     CloseHandle(static_cast<HANDLE>(handle_));
+#else
+  if (handle_) {
+    const int fd = static_cast<int>(reinterpret_cast<intptr_t>(handle_) - 1);
+    ::flock(fd, LOCK_UN);
+    ::close(fd);
+  }
+#endif
 }
+
+#ifndef _WIN32
+namespace {
+struct PosixNamedLockState {
+  int fd = -1;
+  std::thread::id owner{};
+  int depth = 0;
+};
+std::mutex g_named_lock_mu;
+std::unordered_map<std::string, PosixNamedLockState> g_named_locks;
+}  // namespace
+#endif
 
 NamedLock::NamedLock(const char* kind, const fs::path& user_root) {
   std::error_code ec;
@@ -1351,6 +1516,7 @@ NamedLock::NamedLock(const char* kind, const fs::path& user_root) {
   for (char& c : key)
     c = char(std::tolower(static_cast<unsigned char>(c)));
   const size_t h = std::hash<std::string>{}(key);
+#ifdef _WIN32
   wchar_t name[96];
   swprintf(name, 96, L"Local\\AO2DC_SAVE_%hs_%016llX", kind, static_cast<unsigned long long>(h));
   HANDLE handle = CreateMutexW(nullptr, FALSE, name);
@@ -1359,17 +1525,65 @@ NamedLock::NamedLock(const char* kind, const fs::path& user_root) {
     const DWORD w = WaitForSingleObject(handle, 0);
     acquired_ = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
   }
+#else
+  fs::create_directories(user_root / kWorkDir, ec);
+  char lock_name[96];
+  std::snprintf(lock_name, sizeof(lock_name), "named_%s_%016llx.lock", kind ? kind : "op",
+                static_cast<unsigned long long>(h));
+  const std::string lock_path = (user_root / kWorkDir / lock_name).string();
+  std::lock_guard<std::mutex> lk(g_named_lock_mu);
+  auto& st = g_named_locks[lock_path];
+  const auto self = std::this_thread::get_id();
+  if (st.depth > 0) {
+    if (st.owner == self) {
+      ++st.depth;
+      acquired_ = true;
+      handle_ = new std::string(lock_path);
+    }
+    return;
+  }
+  const int fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd >= 0) {
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+      st.fd = fd;
+      st.owner = self;
+      st.depth = 1;
+      acquired_ = true;
+      handle_ = new std::string(lock_path);
+    } else {
+      ::close(fd);
+    }
+  }
+#endif
 }
 
 NamedLock::~NamedLock() {
+#ifdef _WIN32
   if (handle_) {
     if (acquired_)
       ReleaseMutex(static_cast<HANDLE>(handle_));
     CloseHandle(static_cast<HANDLE>(handle_));
   }
+#else
+  if (handle_) {
+    std::unique_ptr<std::string> path_ptr(static_cast<std::string*>(handle_));
+    if (acquired_) {
+      std::lock_guard<std::mutex> lk(g_named_lock_mu);
+      auto it = g_named_locks.find(*path_ptr);
+      if (it != g_named_locks.end() && --it->second.depth <= 0) {
+        if (it->second.fd >= 0) {
+          ::flock(it->second.fd, LOCK_UN);
+          ::close(it->second.fd);
+        }
+        g_named_locks.erase(it);
+      }
+    }
+  }
+#endif
 }
 
 fs::path PickFolder(const wchar_t* title) {
+#ifdef _WIN32
   const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   fs::path result;
   IFileOpenDialog* dialog = nullptr;
@@ -1394,12 +1608,19 @@ fs::path PickFolder(const wchar_t* title) {
   if (SUCCEEDED(init))
     CoUninitialize();
   return result;
+#else
+  (void)title;
+  // On Android, folder picking is handled natively via Storage Access Framework in SaveManagerActivity.
+  return {};
+#endif
 }
 
 void OpenFolder(const fs::path& dir) {
   std::error_code ec;
   fs::create_directories(dir, ec);
+#ifdef _WIN32
   ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
 }
 
 }  // namespace ao2dc::saves

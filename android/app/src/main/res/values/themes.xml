@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Ao2dcTactical" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/ao2_amber_primary</item>
+        <item name="colorOnPrimary">@color/ao2_text_on_amber</item>
+        <item name="colorSecondary">@color/ao2_overkill_crimson</item>
+        <item name="colorOnSecondary">@color/ao2_text_primary</item>
+        <item name="colorSurface">@color/ao2_bg_carbon</item>
+        <item name="colorOnSurface">@color/ao2_text_primary</item>
+        <item name="android:windowBackground">@color/ao2_bg_obsidian</item>
+        <item name="android:statusBarColor">@color/ao2_bg_obsidian</item>
+        <item name="android:navigationBarColor">@color/ao2_bg_obsidian</item>
+        <item name="android:colorBackground">@color/ao2_bg_obsidian</item>
+    </style>
+
+    <style name="Theme.Ao2dcGame" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:keepScreenOn">true</item>
+    </style>
+</resources>

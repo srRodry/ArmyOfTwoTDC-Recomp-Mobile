@@ -1,0 +1,126 @@
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+index d2f5437..59f9893 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+@@ -25,6 +25,9 @@
+ 
+ #if REX_PLATFORM_MAC
+ #include "vulkan_moltenvk.h"
++#elif REX_PLATFORM_ANDROID
++#include <cstdlib>
++#include <dlfcn.h>
+ #endif
+ 
+ namespace rex {
+@@ -71,6 +74,66 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+     }
+     return nullptr;
+   }
++#elif REX_PLATFORM_ANDROID
++  const char* custom_dir = std::getenv("REX_VULKAN_DRIVER_DIR");
++  const char* custom_name = std::getenv("REX_VULKAN_DRIVER_NAME");
++  const char* native_lib_dir = std::getenv("REX_NATIVE_LIB_DIR");
++  const char* tmp_dir = std::getenv("TMPDIR");
++  if (custom_dir && custom_dir[0] != '\0' && custom_name && custom_name[0] != '\0') {
++    using AdrenoOpenFn = void* (*)(int, int, const char*, const char*, const char*, const char*,
++                                   const char*, void*);
++    auto* open_fn =
++        reinterpret_cast<AdrenoOpenFn>(dlsym(RTLD_DEFAULT, "adrenotools_open_libvulkan"));
++    void* adreno_lib = nullptr;
++    if (!open_fn) {
++      adreno_lib = dlopen("libadrenotools.so", RTLD_NOW | RTLD_GLOBAL);
++      if (adreno_lib) {
++        open_fn = reinterpret_cast<AdrenoOpenFn>(dlsym(adreno_lib, "adrenotools_open_libvulkan"));
++      }
++    }
++    if (open_fn) {
++      constexpr int kAdrenoToolsDriverCustom = 1;
++      void* handle =
++          open_fn(RTLD_NOW, kAdrenoToolsDriverCustom,
++                  (tmp_dir && tmp_dir[0] != '\0') ? tmp_dir : nullptr,
++                  (native_lib_dir && native_lib_dir[0] != '\0') ? native_lib_dir : nullptr,
++                  custom_dir, custom_name, nullptr, nullptr);
++      if (handle) {
++        vulkan_instance->custom_vulkan_handle_ = handle;
++        loader_loaded = true;
++        REXUI_INFO("Loaded custom Android Vulkan driver via AdrenoTools: {}{}", custom_dir,
++                   custom_name);
++      } else {
++        REXUI_WARN("AdrenoTools failed to load custom driver {}{}; falling back to system Vulkan",
++                   custom_dir, custom_name);
++      }
++    } else {
++      REXUI_WARN("REX_VULKAN_DRIVER_NAME set ({}) but libadrenotools is unavailable; falling back "
++                 "to system Vulkan",
++                 custom_name);
++    }
++  }
++  if (!loader_loaded) {
++    const char* custom_loader = std::getenv("REX_VULKAN_CUSTOM_LOADER_PATH");
++    if (custom_loader && custom_loader[0] != '\0') {
++      void* handle = dlopen(custom_loader, RTLD_NOW | RTLD_LOCAL);
++      if (handle) {
++        vulkan_instance->custom_vulkan_handle_ = handle;
++        loader_loaded = true;
++        REXUI_INFO("Loaded custom Android Vulkan loader: {}", custom_loader);
++      } else {
++        REXUI_WARN("Failed to dlopen custom Vulkan loader {}: {}", custom_loader,
++                   dlerror() ? dlerror() : "unknown error");
++      }
++    }
++  }
++  if (!loader_loaded) {
++    loader_loaded = vulkan_instance->loader_.Load(kVulkanLoader);
++    if (!loader_loaded) {
++      REXUI_FAIL(nullptr, "Failed to load {}", kVulkanLoader);
++    }
++    REXUI_INFO("Loaded Android system Vulkan loader ({})", kVulkanLoader);
++  }
+ #else
+   loader_loaded = vulkan_instance->loader_.Load(kVulkanLoader);
+   if (!loader_loaded) {
+@@ -78,8 +141,17 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+   }
+ #endif
+ 
++#if REX_PLATFORM_ANDROID
++#define REX_VK_LOAD_LOADER_FUNCTION(name)                                                       \
++  functions_loaded &=                                                                           \
++      (ifn.name = vulkan_instance->custom_vulkan_handle_                                        \
++                      ? reinterpret_cast<PFN_##name>(                                           \
++                            dlsym(vulkan_instance->custom_vulkan_handle_, #name))               \
++                      : vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
++#else
+ #define REX_VK_LOAD_LOADER_FUNCTION(name) \
+   functions_loaded &= (ifn.name = vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
++#endif
+   REX_VK_LOAD_LOADER_FUNCTION(vkGetInstanceProcAddr);
+   REX_VK_LOAD_LOADER_FUNCTION(vkDestroyInstance);
+ #undef REX_VK_LOAD_LOADER_FUNCTION
+@@ -480,6 +552,12 @@ VulkanInstance::~VulkanInstance() {
+   }
+ 
+   loader_.Close();
++#if REX_PLATFORM_ANDROID
++  if (custom_vulkan_handle_) {
++    dlclose(custom_vulkan_handle_);
++    custom_vulkan_handle_ = nullptr;
++  }
++#endif
+ }
+ 
+ void VulkanInstance::EnumeratePhysicalDevices(
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.h b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+index 07f161e..f83a358 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+@@ -140,6 +140,9 @@ class VulkanInstance : public rex::NonCopyable {
+   std::unique_ptr<RenderDocAPI> renderdoc_api_;
+ 
+   rex::platform::DynamicLibrary loader_;
++#if REX_PLATFORM_ANDROID
++  void* custom_vulkan_handle_ = nullptr;
++#endif
+ 
+   Functions functions_;
+ 
