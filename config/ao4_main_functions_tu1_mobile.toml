@@ -1415,5 +1415,5 @@ jump_address_on_true = 0x82E558E0
 
 address = 0x834E26A0
 name = "Ao2dcGuardCustomizeSlot"
-registers = ["r9", "r3", "r1"]
+registers = ["r9", "r3", "ctx"]
 jump_address_on_true = 0x834E4118

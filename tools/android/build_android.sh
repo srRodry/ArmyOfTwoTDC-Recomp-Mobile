@@ -48,17 +48,22 @@ LIBS_DIR="${REPO_ROOT}/android/app/libs"
 mkdir -p "${JNILIBS_DIR}" "${LIBS_DIR}"
 
 echo "==> [3/4] Staging arm64-v8a shared libraries and SDL3.jar into Android project..."
-rm -f "${JNILIBS_DIR}"/*.so
-find "${BUILD_DIR}" -maxdepth 3 -name "*.so" -exec cp -v {} "${JNILIBS_DIR}/" \;
+rm -f "${JNILIBS_DIR}"/*.so "${LIBS_DIR}"/SDL3.jar
+find "${BUILD_DIR}" -maxdepth 4 -name "*.so" -exec cp -v {} "${JNILIBS_DIR}/" \;
 
 STL_SO="$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name "libc++_shared.so" -path "*aarch64-linux-android*" | head -n 1 || true)"
 if [[ -n "${STL_SO}" && -f "${STL_SO}" ]]; then
     cp -v "${STL_SO}" "${JNILIBS_DIR}/libc++_shared.so"
 fi
 
-SDL_JAR="$(find "${BUILD_DIR}" -name "SDL3*.jar" | head -n 1 || true)"
+LLVM_STRIP="$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name "llvm-strip" | head -n 1 || true)"
+if [[ -n "${LLVM_STRIP}" && -x "${LLVM_STRIP}" ]]; then
+    "${LLVM_STRIP}" --strip-debug "${JNILIBS_DIR}"/*.so || true
+fi
+
+SDL_JAR="$(find "${BUILD_DIR}" -name "SDL3*.jar" ! -name "*sources*" | head -n 1 || true)"
 if [[ -n "${SDL_JAR}" && -f "${SDL_JAR}" ]]; then
-    cp -v "${SDL_JAR}" "${LIBS_DIR}/SDL3.jar"
+    cp -vL "${SDL_JAR}" "${LIBS_DIR}/SDL3.jar"
 else
     echo "WARN: SDL3.jar not found in ${BUILD_DIR}; APK will use fallback SDLActivity stub."
 fi

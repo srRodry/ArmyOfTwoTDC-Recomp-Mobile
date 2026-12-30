@@ -130,7 +130,12 @@ if(ANDROID)
     add_library(ao2dc SHARED src/main.cpp)
     target_link_libraries(ao2dc PRIVATE ao2dc_common log android)
     if(AO2DC_HAS_ADRENOTOOLS)
-        target_link_libraries(ao2dc PRIVATE adrenotools)
+        target_link_libraries(ao2dc PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,adrenotools>)
+        foreach(_adreno_hook main_hook file_redirect_hook)
+            if(TARGET ${_adreno_hook})
+                add_dependencies(ao2dc ${_adreno_hook})
+            endif()
+        endforeach()
     endif()
     set_target_properties(ao2dc PROPERTIES OUTPUT_NAME "ao2dc")
 elseif(WIN32)
@@ -172,4 +177,13 @@ if(TARGET ao2dc_AO4_Main)
         )
     endif()
     target_sources(ao2dc_AO4_Main PRIVATE ${AO2DC_MAIN_HOOK_SOURCES})
+endif()
+
+# Generated *_register.cpp files contain 100k+ sequential SetFunction() calls inside one startup
+# function; -O3 triggers quadratic LLVM register-allocation/GVN compile times with zero FPS gain.
+file(GLOB _ao2dc_register_srcs "${CMAKE_CURRENT_SOURCE_DIR}/generated/*/*_register.cpp")
+if(_ao2dc_register_srcs)
+    set_source_files_properties(${_ao2dc_register_srcs} PROPERTIES
+        COMPILE_OPTIONS "-O0"
+        SKIP_PRECOMPILE_HEADERS ON)
 endif()

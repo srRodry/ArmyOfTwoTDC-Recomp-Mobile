@@ -12,16 +12,16 @@ class Ao2dcSettings final : public rex::SettingOwner {
  public:
   Ao2dcSettings() : SettingOwner("ao2dc") {}
 
-  REX_SETTING(i32, frame_rate, 30,
+  REX_SETTING(rex::i32, frame_rate, 30,
               "Target frame rate for AO4.Main's internal frame pacer (0 or 30 = console 30 FPS; "
               "40 = 120 Hz mobile sweet spot; 60 = unlocked 60 FPS). Applies on restart.",
-              Range{0, 120}, kRequiresRestart);
-  REX_SETTING(i32, catch_up_steps, 8,
+              rex::Range{0, 120}, rex::kRequiresRestart);
+  REX_SETTING(rex::i32, catch_up_steps, 8,
               "Maximum simulation steps per rendered frame when GPU dips below target FPS so game "
               "speed stays real-time (0 = slow-motion console fallback).",
-              Range{0, 8});
-  REX_SETTING(i32, flip_interval, 0,
-              "Diagnostic display flip interval override (0 = automatic).", Range{0, 4});
+              rex::Range{0, 8});
+  REX_SETTING(rex::i32, flip_interval, 0,
+              "Diagnostic display flip interval override (0 = automatic).", rex::Range{0, 4});
   REX_SETTING(bool, trace_game_time, false,
               "Diagnostic: log per-second GameTime and TickTime summaries.");
   REX_SETTING(bool, guard_stale_bind, true,
@@ -35,7 +35,7 @@ class Ao2dcSettings final : public rex::SettingOwner {
               "indices cleanly.");
   REX_SETTING(std::string, mobile_profile, "balanced",
               "Mobile performance preset: battery, balanced, performance, max_fps, or custom.",
-              Allowed("battery", "balanced", "performance", "max_fps", "custom"));
+              rex::Allowed("battery", "balanced", "performance", "max_fps", "custom"));
   REX_SETTING(bool, install_hd_pack, true,
               "Automatically mount the 1.4 GB HD texture pack from the disc dump when available.");
   REX_SETTING(bool, mobile_big_core_affinity, true,

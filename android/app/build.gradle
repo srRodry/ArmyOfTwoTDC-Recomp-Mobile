@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId 'com.ao2dc.recomp.mobile'
-        minSdk 26
+        minSdk 29
         targetSdk 35
         versionCode 20001
         versionName '2.0.0-mobile'

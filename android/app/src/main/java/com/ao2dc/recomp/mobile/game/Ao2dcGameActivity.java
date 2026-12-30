@@ -131,6 +131,12 @@ public final class Ao2dcGameActivity extends ReXActivity {
 
             DriverStore.InstalledDriver drv = new DriverStore(storage).findById(settings.customDriverId);
             Map<String, String> env = TomlConfigWriter.buildLaunchEnv(settings, gpuProfile, storage, drv);
+            String nativeDir = getApplicationInfo().nativeLibraryDir;
+            if (nativeDir != null && !nativeDir.isEmpty()) {
+                env.put("REX_NATIVE_LIB_DIR", nativeDir.endsWith("/") ? nativeDir : (nativeDir + "/"));
+            }
+            String tmpDir = getCacheDir().getAbsolutePath();
+            env.put("TMPDIR", tmpDir.endsWith("/") ? tmpDir : (tmpDir + "/"));
             for (Map.Entry<String, String> entry : env.entrySet()) {
                 Os.setenv(entry.getKey(), entry.getValue(), true);
             }

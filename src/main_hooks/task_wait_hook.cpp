@@ -32,7 +32,7 @@ bool Ao2dcWaitForTaskFunction(PPCRegister& r11, PPCRegister& r3, PPCRegister& r3
   auto* rt = REX_RUNTIME();
   if (!rt)
     return true;
-  rex::kernel::MemoryView mem(rt->GetAddressSpace());
+  const rex::kernel::MemoryView mem = rt->GetGuestMemory().GetView();
   for (int i = 0; i < 2000; ++i) {
     std::atomic_thread_fence(std::memory_order_acquire);
     const rex::u32 fn = mem.Load<rex::u32>(r31.u32 + 8u);

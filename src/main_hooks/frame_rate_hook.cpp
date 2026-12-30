@@ -141,7 +141,7 @@ void Ao2dcFramePacer(PPCRegister& r3, PPCRegister& r29) {
   auto* rt = REX_RUNTIME();
   if (!rt)
     return;
-  rex::kernel::MemoryView mem(rt->GetAddressSpace());
+  const rex::kernel::MemoryView mem = rt->GetGuestMemory().GetView();
   const int32_t target = EffectiveRate();
   const double want_expected = 1.0 / double(target);
 
@@ -250,7 +250,7 @@ bool Ao2dcCatchUpSteps(PPCRegister& r31, PPCRegister& r9, PPCRegister& r10) {
   auto* rt = REX_RUNTIME();
   if (!rt)
     return false;
-  rex::kernel::MemoryView mem(rt->GetAddressSpace());
+  const rex::kernel::MemoryView mem = rt->GetGuestMemory().GetView();
   const uint8_t fixed_elapsed = mem.Load<uint8_t>(r9.u32 + 58);
   if (!fixed_elapsed)
     return false;

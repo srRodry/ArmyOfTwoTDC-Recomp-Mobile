@@ -250,8 +250,8 @@ Java_com_ao2dc_recomp_mobile_game_NativeBridge_nativeSetRuntimeOption(JNIEnv* en
   bool ok = false;
   if (key && val) {
     if (auto* reg = REX_INTERFACE(rex::ISettingsRegistry)) {
-      if (auto* setting = reg->Find(key)) {
-        ok = static_cast<bool>(setting->SetText(rex::SettingLayer::kUser, val));
+      if (auto setting = reg->Find(key); setting && *setting) {
+        ok = static_cast<bool>((*setting)->SetText(rex::SettingLayer::kRuntime, val));
       }
     }
   }

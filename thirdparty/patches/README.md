@@ -4,7 +4,7 @@ All patches in this directory target **ReXGlue SDK `v0.16.1`** (`62ca06cdb403dcd
 
 Upgrading from ReXGlue `v0.10.0` to `v0.16.1` upstreamed 31 of the original Windows-era patches (lock-free guest interrupt handling, memory barriers, exact `vexptefp`, XMA empty-pass preservation, APU stereo mix & stream guard, persistent shader storage, async pipeline compilation, compute-shader memexport fallback, double-buffered resolve readback, and native `REX_PLATFORM_ANDROID` support).
 
-The 5 remaining patches provide AO2DC-specific rendering accuracy and maximum mobile Vulkan FPS/stability across **Adreno, Mali, and Xclipse** GPUs:
+The 6 remaining patches provide AO2DC-specific rendering accuracy and maximum mobile Vulkan FPS/stability across **Adreno, Mali, and Xclipse** GPUs:
 
 | Patch | Purpose |
 |---|---|
@@ -13,3 +13,4 @@ The 5 remaining patches provide AO2DC-specific rendering accuracy and maximum mo
 | `0003-ao2dc-title-update-xexp-and-codegen.patch` | Enables `.xexp` Title Update 1 patch resolution inside `update:\` (LIVE packages) and honors `REX_UPDATE_DATA_ROOT` during `rexglue codegen`. |
 | `0004-ao2dc-vulkan-hdr-ssao-readback-and-async-occlusion.patch` | Ports AO2DC's 16-bit integer HDR resolve exponent adjustment, SSAO horizontal-stripe suppression (`ao2dc_disable_ssao`), resolve readback format filtering (`readback_resolve_formats = "38"`), delayed readback GPU coherency, and asynchronous occlusion query readback (`ao2dc_async_occlusion_queries`) to eliminate Vulkan pipeline stalls on mobile. |
 | `0005-vulkan-persistent-pipeline-cache.patch` | Adds disk-backed `VkPipelineCache` (`REX_PIPELINE_CACHE_PATH` / `gpu.vulkan.pipeline_cache_path`) to eliminate repeat driver shader-compilation hitches across launches on Adreno, Mali, and Xclipse. |
+| `0006-android-api29-compat-and-fast-register-table.patch` | Enables Android 10+ (API 29+) support via `_Unwind_Backtrace` and `SYS_renameat2` fallbacks, and converts `ReXRegisterModule` from 100k+ sequential calls into a compact static table loop so large XEX modules compile in seconds instead of 30+ minutes. |

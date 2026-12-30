@@ -97,7 +97,7 @@ public final class TomlConfigWriterTest {
 
         GpuProfiler.GpuProfile adreno6 = GpuProfiler.analyze("Adreno (TM) 660", "Qualcomm", "SM8350", "Samsung");
         Map<String, String> adrenoEnv = TomlConfigWriter.buildLaunchEnv(s, adreno6, storage, drv);
-        assertEquals("/data/drivers/d1", adrenoEnv.get("REX_VULKAN_DRIVER_DIR"));
+        assertEquals("/data/drivers/d1/", adrenoEnv.get("REX_VULKAN_DRIVER_DIR"));
         assertEquals("vulkan.ad07xx.so", adrenoEnv.get("REX_VULKAN_DRIVER_NAME"));
         assertEquals("push_consts_per_stage,sysmem,noconform", adrenoEnv.get("TU_DEBUG"));
         assertEquals("enable_tp_ubwc_flag_hint=1", adrenoEnv.get("FD_DEV_FEATURES"));

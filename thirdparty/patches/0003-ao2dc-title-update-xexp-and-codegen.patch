@@ -36,8 +36,8 @@ index 8f6a37d..18c10fc 100644
 +  auto patch_entry = fs->Stat(path + "p");
 +  if (!patch_entry && fs->Stat("update:\\")) {
 +    const auto slash = path.find_last_of("\\/");
-+    const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
-+    patch_entry = fs->Stat("update:\\" + name + "p");
++    const std::string base_name = slash == std::string::npos ? path : path.substr(slash + 1);
++    patch_entry = fs->Stat("update:\\" + base_name + "p");
 +  }
 +  if (patch_entry) {
      auto patch_path = patch_entry->absolute_path;

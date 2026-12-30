@@ -188,7 +188,9 @@ public final class TomlConfigWriter {
         env.put("AO2DC_GPU_FAMILY", gpu.family.name());
 
         if (AppPrefs.DRIVER_CUSTOM.equals(s.driverMode) && customDriver != null && gpu.supportsAdrenoTools) {
-            env.put("REX_VULKAN_DRIVER_DIR", customDriver.dirPath);
+            String dirWithSlash = customDriver.dirPath.endsWith("/")
+                    ? customDriver.dirPath : (customDriver.dirPath + "/");
+            env.put("REX_VULKAN_DRIVER_DIR", dirWithSlash);
             env.put("REX_VULKAN_DRIVER_NAME", customDriver.libraryName);
 
             List<String> tuFlags = new ArrayList<>();

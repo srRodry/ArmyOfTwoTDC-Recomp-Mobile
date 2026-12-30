@@ -146,8 +146,8 @@ class Ao2dcApp final : public rex::app::TitleApp {
  private:
   static rex::Result<void> SetSettingIfPresent(rex::SettingsRegistry& registry,
                                                std::string_view name, std::string_view value) {
-    if (auto* setting = registry.Find(name)) {
-      return setting->SetText(rex::SettingLayer::kTitle, value);
+    if (auto setting = registry.Find(name); setting && *setting) {
+      return (*setting)->SetText(rex::SettingLayer::kTitle, value);
     }
     return rex::Ok();
   }
@@ -226,11 +226,7 @@ class Ao2dcApp final : public rex::app::TitleApp {
   // devices never duplicate 1.4+ GB of assets or stall on first launch.
   void MountHdPackAndDlc(rex::kernel::TitleRuntime& title) {
     namespace fs = std::filesystem;
-    auto* content = REX_INTERFACE(rex::xam::IContentManager);
-    if (!content) {
-      REXSYS_WARN("ContentManager interface unavailable; skipping HD pack and DLC mounting");
-      return;
-    }
+    auto& content = title.GetContentManager();
     const std::string title_hex = std::format("{:08X}", title.GetTitleID());
     const fs::path game_root = title.GetTitlePaths().game_root.Get();
     const rex::xam::InstallOptions in_place_opts{
@@ -245,7 +241,7 @@ class Ao2dcApp final : public rex::app::TitleApp {
       const fs::path hd_source =
           game_root / "Content" / "0000000000000000" / title_hex / "00000002" / pkg_name;
       if (fs::is_regular_file(hd_source, ec)) {
-        auto res = content->InstallContent(hd_source, in_place_opts);
+        auto res = content.InstallContent(hd_source, in_place_opts);
         if (res) {
           hd_name = pkg_name;
           REXSYS_INFO("HD texture pack mounted in-place from {}", hd_source.string());
@@ -266,7 +262,7 @@ class Ao2dcApp final : public rex::app::TitleApp {
         continue;
       if (!hd_name.empty() && entry.path().filename().string() == hd_name)
         continue;
-      auto res = content->InstallContent(entry.path(), in_place_opts);
+      auto res = content.InstallContent(entry.path(), in_place_opts);
       if (res) {
         REXSYS_INFO("DLC mounted in-place: {}", entry.path().filename().string());
       } else {

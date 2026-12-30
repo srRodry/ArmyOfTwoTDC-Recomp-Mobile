@@ -34,7 +34,7 @@ void Ao2dcGuardStaleBind(PPCRegister& r29) {
   auto* rt = REX_RUNTIME();
   if (!rt)
     return;
-  rex::kernel::MemoryView mem(rt->GetAddressSpace());
+  const rex::kernel::MemoryView mem = rt->GetGuestMemory().GetView();
   const auto first_opt = mem.TryLoad<rex::u32>(obj);
   const rex::u32 first = first_opt.value_or(0);
   if (InImage(first)) {
