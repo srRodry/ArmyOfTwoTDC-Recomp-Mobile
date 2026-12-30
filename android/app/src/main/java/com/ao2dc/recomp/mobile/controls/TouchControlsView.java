@@ -300,41 +300,107 @@ public final class TouchControlsView extends View {
         canvas.drawCircle(retX, retY, ads ? 4f : 2.5f, p);
     }
 
+    private ControlId lastActiveSquadOrder = ControlId.SQUAD_AGGRO;
+    private final android.graphics.Path shapePath = new android.graphics.Path();
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private void drawLeftStick(Canvas canvas, ControlPlacement p, float defaultCx, float defaultCy,
                                float radius, int alpha) {
         float cx = (!editMode && stickDynamicOriginX >= 0f) ? stickDynamicOriginX : defaultCx;
         float cy = (!editMode && stickDynamicOriginY >= 0f) ? stickDynamicOriginY : defaultCy;
 
-        // Outer tactical ring
-        fillPaint.setColor(Color.argb(Math.round(alpha * 0.28f), 18, 22, 28));
+        // Tactical compass outer translucent ring + subtle inner ring
+        fillPaint.setColor(Color.argb(Math.round(alpha * 0.24f), 14, 18, 24));
         canvas.drawCircle(cx, cy, radius, fillPaint);
 
-        strokePaint.setStrokeWidth(selectedEditControl == p.id ? 4.5f : 2.5f);
+        strokePaint.setStrokeWidth(selectedEditControl == p.id ? 4.5f : 2.2f);
         strokePaint.setColor(selectedEditControl == p.id
                 ? Color.argb(255, 255, 196, 87)
-                : (autoSprintActive ? Color.argb(alpha, 242, 169, 44) : Color.argb(alpha, 164, 176, 194)));
+                : (autoSprintActive ? Color.argb(alpha, 245, 166, 35) : Color.argb(Math.round(alpha * 0.72f), 156, 170, 190)));
         canvas.drawCircle(cx, cy, radius, strokePaint);
 
-        // Auto-sprint chevron at top of stick ring
+        // Inner concentric precision ring
+        strokePaint.setStrokeWidth(1.5f);
+        strokePaint.setColor(Color.argb(Math.round(alpha * 0.42f), 180, 194, 212));
+        canvas.drawCircle(cx, cy, radius * 0.72f, strokePaint);
+
+        // 4 cardinal directional chevrons around ring
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(Color.argb(Math.round(alpha * 0.75f), 210, 220, 232));
+        float ch = radius * 0.08f;
+        float dist = radius * 0.56f;
+        drawMiniTriangle(canvas, cx, cy - dist, ch, 0);
+        drawMiniTriangle(canvas, cx, cy + dist, ch, 180);
+        drawMiniTriangle(canvas, cx - dist, cy, ch, 270);
+        drawMiniTriangle(canvas, cx + dist, cy, ch, 90);
+
+        // SPRINT LOCK arc & label at top of stick ring
         if (settings.autoSprint) {
-            subTextPaint.setTextSize(Math.max(18f, radius * 0.20f));
+            strokePaint.setStrokeWidth(autoSprintActive ? 3.4f : 2.0f);
+            strokePaint.setColor(autoSprintActive
+                    ? Color.argb(255, 245, 166, 35)
+                    : Color.argb(Math.round(alpha * 0.70f), 210, 220, 232));
+            tmpRect.set(cx - radius * 1.12f, cy - radius * 1.12f, cx + radius * 1.12f, cy + radius * 1.12f);
+            canvas.drawArc(tmpRect, -122f, 64f, false, strokePaint);
+
+            subTextPaint.setTextSize(Math.max(15f, radius * 0.16f));
             subTextPaint.setColor(autoSprintActive
-                    ? Color.argb(255, 242, 169, 44)
-                    : Color.argb(Math.round(alpha * 0.65f), 164, 176, 194));
-            canvas.drawText(autoSprintActive ? "▲ SPRINT" : "▲", cx, cy - radius * 0.72f, subTextPaint);
+                    ? Color.argb(255, 255, 206, 96)
+                    : Color.argb(Math.round(alpha * 0.85f), 226, 232, 240));
+            canvas.drawText("SPRINT LOCK", cx, cy - radius * 0.83f, subTextPaint);
         }
 
-        // Inner thumb nub
-        float nubR = radius * 0.42f;
+        // Brushed dark gunmetal thumb nub with glowing rim
+        float nubR = radius * 0.36f;
         float nubX = cx + stickVisualDx;
         float nubY = cy + stickVisualDy;
         fillPaint.setColor(autoSprintActive
-                ? Color.argb(alpha, 242, 169, 44)
-                : Color.argb(Math.round(alpha * 0.72f), 46, 56, 72));
+                ? Color.argb(alpha, 245, 166, 35)
+                : Color.argb(Math.round(alpha * 0.82f), 34, 42, 54));
         canvas.drawCircle(nubX, nubY, nubR, fillPaint);
-        strokePaint.setStrokeWidth(2.5f);
-        strokePaint.setColor(Color.argb(alpha, 242, 169, 44));
+        strokePaint.setStrokeWidth(2.6f);
+        strokePaint.setColor(autoSprintActive
+                ? Color.argb(255, 255, 220, 128)
+                : Color.argb(alpha, 203, 213, 225));
         canvas.drawCircle(nubX, nubY, nubR, strokePaint);
+    }
+
+    private void drawMiniTriangle(Canvas c, float cx, float cy, float r, float rotDeg) {
+        c.save();
+        c.rotate(rotDeg, cx, cy);
+        shapePath.reset();
+        shapePath.moveTo(cx, cy - r);
+        shapePath.lineTo(cx + r * 0.85f, cy + r * 0.7f);
+        shapePath.lineTo(cx - r * 0.85f, cy + r * 0.7f);
+        shapePath.close();
+        c.drawPath(shapePath, iconPaint);
+        c.restore();
+    }
+
+    private void drawChamferedRect(Canvas c, float l, float t, float r, float b, float ch,
+                                   int fillCol, int borderCol, int glowCol, float strokeW) {
+        shapePath.reset();
+        shapePath.moveTo(l + ch, t);
+        shapePath.lineTo(r - ch, t);
+        shapePath.lineTo(r, t + ch);
+        shapePath.lineTo(r, b - ch);
+        shapePath.lineTo(r - ch, b);
+        shapePath.lineTo(l + ch, b);
+        shapePath.lineTo(l, b - ch);
+        shapePath.lineTo(l, t + ch);
+        shapePath.close();
+
+        if (glowCol != 0) {
+            glowPaint.setColor(glowCol);
+            glowPaint.setStrokeWidth(strokeW + 4.5f);
+            c.drawPath(shapePath, glowPaint);
+        }
+        fillPaint.setColor(fillCol);
+        c.drawPath(shapePath, fillPaint);
+        strokePaint.setColor(borderCol);
+        strokePaint.setStrokeWidth(strokeW);
+        c.drawPath(shapePath, strokePaint);
     }
 
     private void drawTacticalButton(Canvas canvas, ControlPlacement p, float cx, float cy,
@@ -342,82 +408,286 @@ public final class TouchControlsView extends View {
         boolean pressed = pressedControls.contains(p.id)
                 || (p.id == ControlId.ADS_LT && adsToggledOn);
         boolean selected = editMode && selectedEditControl == p.id;
+        boolean squadActive = (p.id.style == ControlStyle.SQUAD && p.id == lastActiveSquadOrder);
 
         int fillColor;
         int borderColor;
+        int glowColor = 0;
+        int iconColor = Color.argb(alpha, 236, 242, 248);
         int labelColor = Color.argb(alpha, 243, 245, 248);
+        int subColor = Color.argb(Math.round(alpha * 0.78f), 196, 208, 224);
 
         switch (p.id.style) {
             case OVERKILL:
-                fillColor = pressed ? Color.argb(alpha, 229, 50, 50) : Color.argb(Math.round(alpha * 0.42f), 154, 27, 27);
-                borderColor = Color.argb(alpha, 255, 82, 82);
+                fillColor = pressed ? Color.argb(alpha, 229, 44, 44) : Color.argb(Math.round(alpha * 0.62f), 122, 18, 22);
+                borderColor = Color.argb(alpha, 255, 76, 76);
+                glowColor = Color.argb(Math.round(alpha * 0.52f), 255, 58, 58);
+                iconColor = Color.argb(alpha, 255, 228, 228);
+                subColor = Color.argb(alpha, 255, 168, 168);
                 break;
             case FIRE:
-            case AUTO_FIRE:
-                fillColor = pressed ? Color.argb(alpha, 242, 169, 44) : Color.argb(Math.round(alpha * 0.38f), 34, 42, 54);
-                borderColor = Color.argb(alpha, 242, 169, 44);
-                if (pressed) labelColor = Color.argb(255, 12, 14, 17);
+                fillColor = pressed ? Color.argb(alpha, 245, 166, 35) : Color.argb(Math.round(alpha * 0.58f), 54, 38, 18);
+                borderColor = Color.argb(alpha, 248, 178, 52);
+                glowColor = Color.argb(Math.round(alpha * 0.45f), 245, 158, 11);
+                iconColor = pressed ? Color.argb(255, 14, 16, 20) : Color.argb(alpha, 255, 212, 118);
+                if (pressed) labelColor = Color.argb(255, 14, 16, 20);
+                subColor = pressed ? Color.argb(255, 28, 24, 18) : Color.argb(alpha, 255, 206, 110);
                 break;
             case COVER:
-                fillColor = pressed ? Color.argb(alpha, 50, 210, 122) : Color.argb(Math.round(alpha * 0.36f), 26, 36, 44);
-                borderColor = Color.argb(alpha, 50, 210, 122);
-                if (pressed) labelColor = Color.argb(255, 12, 14, 17);
+                fillColor = pressed ? Color.argb(alpha, 50, 210, 122) : Color.argb(Math.round(alpha * 0.56f), 18, 48, 36);
+                borderColor = Color.argb(alpha, 64, 224, 136);
+                glowColor = Color.argb(Math.round(alpha * 0.42f), 46, 204, 113);
+                iconColor = pressed ? Color.argb(255, 12, 16, 14) : Color.argb(alpha, 128, 246, 176);
+                if (pressed) labelColor = Color.argb(255, 12, 16, 14);
+                subColor = pressed ? Color.argb(255, 18, 28, 22) : Color.argb(alpha, 134, 239, 172);
                 break;
             case ADS:
-                fillColor = pressed ? Color.argb(alpha, 76, 168, 255) : Color.argb(Math.round(alpha * 0.36f), 24, 34, 48);
-                borderColor = Color.argb(alpha, 76, 168, 255);
+                fillColor = pressed ? Color.argb(alpha, 56, 168, 248) : Color.argb(Math.round(alpha * 0.56f), 18, 42, 64);
+                borderColor = Color.argb(alpha, 78, 192, 255);
+                glowColor = Color.argb(Math.round(alpha * 0.44f), 56, 189, 248);
+                iconColor = Color.argb(alpha, 148, 226, 255);
+                subColor = Color.argb(alpha, 148, 226, 255);
                 break;
             case SQUAD:
-                fillColor = pressed ? Color.argb(alpha, 242, 169, 44) : Color.argb(Math.round(alpha * 0.40f), 20, 25, 34);
-                borderColor = Color.argb(alpha, 242, 169, 44);
-                if (pressed) labelColor = Color.argb(255, 12, 14, 17);
+                boolean lit = pressed || squadActive;
+                fillColor = lit ? Color.argb(Math.round(alpha * 0.72f), 74, 48, 16)
+                        : Color.argb(Math.round(alpha * 0.66f), 20, 26, 35);
+                borderColor = lit ? Color.argb(alpha, 248, 178, 52) : Color.argb(Math.round(alpha * 0.85f), 88, 102, 122);
+                glowColor = lit ? Color.argb(Math.round(alpha * 0.45f), 245, 158, 11) : 0;
+                iconColor = lit ? Color.argb(alpha, 255, 206, 96) : Color.argb(alpha, 196, 208, 224);
+                labelColor = lit ? Color.argb(alpha, 255, 224, 150) : Color.argb(alpha, 226, 232, 240);
+                break;
+            case SYSTEM:
+                fillColor = pressed ? Color.argb(alpha, 245, 166, 35) : Color.argb(Math.round(alpha * 0.70f), 22, 28, 38);
+                borderColor = pressed ? Color.argb(255, 255, 214, 102) : Color.argb(Math.round(alpha * 0.90f), 116, 130, 150);
+                if (pressed) labelColor = Color.argb(255, 14, 16, 20);
                 break;
             default:
-                fillColor = pressed ? Color.argb(alpha, 242, 169, 44) : Color.argb(Math.round(alpha * 0.36f), 24, 30, 40);
-                borderColor = Color.argb(alpha, 164, 176, 194);
-                if (pressed) labelColor = Color.argb(255, 12, 14, 17);
+                fillColor = pressed ? Color.argb(alpha, 245, 166, 35) : Color.argb(Math.round(alpha * 0.62f), 24, 30, 40);
+                borderColor = pressed ? Color.argb(255, 255, 214, 102) : Color.argb(Math.round(alpha * 0.88f), 138, 152, 172);
+                if (pressed) {
+                    labelColor = Color.argb(255, 14, 16, 20);
+                    iconColor = Color.argb(255, 14, 16, 20);
+                }
                 break;
         }
 
         if (selected) {
             borderColor = Color.argb(255, 255, 214, 102);
+            glowColor = Color.argb(180, 255, 196, 87);
         }
 
-        boolean pillShape = (p.id.style == ControlStyle.SQUAD || p.id.style == ControlStyle.SYSTEM);
-        if (pillShape) {
-            float halfW = radius * 1.28f;
-            float halfH = radius * 0.72f;
-            tmpRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+        boolean plateShape = (p.id.style == ControlStyle.SQUAD || p.id.style == ControlStyle.SYSTEM);
+        float strokeW = selected ? 4.2f : (pressed ? 3.4f : 2.3f);
+
+        if (plateShape) {
+            float halfW = radius * (p.id.style == ControlStyle.SYSTEM ? 1.48f : 1.38f);
+            float halfH = radius * 0.64f;
+            drawChamferedRect(canvas, cx - halfW, cy - halfH, cx + halfW, cy + halfH,
+                    halfH * 0.34f, fillColor, borderColor, glowColor, strokeW);
+
+            String mainText = menuMode ? p.id.menuLabel : p.id.combatLabel;
+            drawControlVectorIcon(canvas, p.id, cx - halfW * 0.56f, cy, halfH * 0.54f, iconColor);
+            textPaint.setColor(labelColor);
+            textPaint.setTextSize(Math.max(15f, halfH * 0.72f));
+            canvas.drawText(mainText, cx + halfW * 0.16f, cy + textPaint.getTextSize() * 0.36f, textPaint);
+            return;
+        }
+
+        if (p.id == ControlId.ADS_LT) {
+            // Ergonomic curved/angled tactical AIM trigger matching k1pk3x.jpg
+            float halfW = radius * 1.12f;
+            float halfH = radius * 0.88f;
+            shapePath.reset();
+            shapePath.moveTo(cx - halfW * 0.45f, cy - halfH * 0.68f);
+            shapePath.quadTo(cx + halfW * 0.25f, cy - halfH * 1.05f, cx + halfW * 0.96f, cy - halfH * 0.72f);
+            shapePath.lineTo(cx + halfW * 0.70f, cy + halfH * 0.76f);
+            shapePath.quadTo(cx - halfW * 0.10f, cy + halfH * 0.92f, cx - halfW * 0.92f, cy + halfH * 0.72f);
+            shapePath.close();
+
+            if (glowColor != 0) {
+                glowPaint.setColor(glowColor);
+                glowPaint.setStrokeWidth(strokeW + 5.5f);
+                canvas.drawPath(shapePath, glowPaint);
+            }
             fillPaint.setColor(fillColor);
-            canvas.drawRoundRect(tmpRect, halfH * 0.45f, halfH * 0.45f, fillPaint);
-            strokePaint.setStrokeWidth(selected ? 4.5f : 2.2f);
+            canvas.drawPath(shapePath, fillPaint);
             strokePaint.setColor(borderColor);
-            canvas.drawRoundRect(tmpRect, halfH * 0.45f, halfH * 0.45f, strokePaint);
+            strokePaint.setStrokeWidth(strokeW);
+            canvas.drawPath(shapePath, strokePaint);
+        } else if (p.id == ControlId.FIRE_LEFT) {
+            // Ergonomic angled secondary left FIRE trigger beside the left stick
+            float halfW = radius * 0.95f;
+            float halfH = radius * 0.82f;
+            drawChamferedRect(canvas, cx - halfW, cy - halfH, cx + halfW, cy + halfH,
+                    radius * 0.28f, fillColor, borderColor, glowColor, strokeW);
         } else {
-            if (p.id.style == ControlStyle.OVERKILL) {
-                glowPaint.setStrokeWidth(3f);
-                glowPaint.setColor(Color.argb(Math.round(alpha * 0.45f), 255, 82, 82));
-                canvas.drawCircle(cx, cy, radius * 1.13f, glowPaint);
+            // Circular tactical button with glowing outer halo + inner subtle bezel ring
+            if (glowColor != 0) {
+                glowPaint.setStrokeWidth(strokeW + 5f);
+                glowPaint.setColor(glowColor);
+                canvas.drawCircle(cx, cy, radius * 1.03f, glowPaint);
             }
             fillPaint.setColor(fillColor);
             canvas.drawCircle(cx, cy, radius, fillPaint);
-            strokePaint.setStrokeWidth(selected ? 4.5f : (pressed ? 3.5f : 2.4f));
+            strokePaint.setStrokeWidth(strokeW);
             strokePaint.setColor(borderColor);
             canvas.drawCircle(cx, cy, radius, strokePaint);
+            strokePaint.setStrokeWidth(1.2f);
+            strokePaint.setColor(Color.argb(Math.round(alpha * 0.35f), 255, 255, 255));
+            canvas.drawCircle(cx, cy, radius * 0.86f, strokePaint);
         }
+
+        // Vector icon centered in upper half + crisp label + sub-label
+        drawControlVectorIcon(canvas, p.id, cx, cy - radius * 0.24f, radius * 0.30f, iconColor);
 
         String mainText = menuMode ? p.id.menuLabel : p.id.combatLabel;
         String subText = menuMode ? p.id.combatLabel : p.id.menuLabel;
-
         textPaint.setColor(labelColor);
-        textPaint.setTextSize(Math.max(16f, radius * (mainText.length() > 5 ? 0.34f : 0.42f)));
-        float baselineOffset = pillShape ? (textPaint.getTextSize() * 0.35f) : (textPaint.getTextSize() * 0.10f);
-        canvas.drawText(mainText, cx, cy + baselineOffset, textPaint);
+        textPaint.setTextSize(Math.max(14f, radius * (mainText.length() > 5 ? 0.26f : 0.31f)));
+        canvas.drawText(mainText, cx, cy + radius * 0.34f, textPaint);
 
-        if (!pillShape) {
-            subTextPaint.setColor(Color.argb(Math.round(alpha * 0.72f), 242, 169, 44));
-            subTextPaint.setTextSize(Math.max(13f, radius * 0.25f));
-            canvas.drawText(subText, cx, cy + radius * 0.56f, subTextPaint);
+        subTextPaint.setColor(subColor);
+        subTextPaint.setTextSize(Math.max(12f, radius * 0.22f));
+        canvas.drawText(subText, cx, cy + radius * 0.64f, subTextPaint);
+    }
+
+    /** Crisp custom Canvas vector icons for every AO2DC tactical HUD button. */
+    private void drawControlVectorIcon(Canvas c, ControlId id, float cx, float cy, float r, int color) {
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(color);
+        iconStrokePaint.setStyle(Paint.Style.STROKE);
+        iconStrokePaint.setColor(color);
+        iconStrokePaint.setStrokeWidth(Math.max(2f, r * 0.16f));
+        iconStrokePaint.setStrokeCap(Paint.Cap.ROUND);
+        iconStrokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        switch (id) {
+            case FIRE_RIGHT:
+            case FIRE_LEFT: {
+                // Angled rifle cartridge / bullet silhouette
+                c.save();
+                c.rotate(-40f, cx, cy);
+                shapePath.reset();
+                shapePath.moveTo(cx, cy - r * 0.95f);
+                shapePath.quadTo(cx + r * 0.42f, cy - r * 0.25f, cx + r * 0.38f, cy + r * 0.72f);
+                shapePath.lineTo(cx - r * 0.38f, cy + r * 0.72f);
+                shapePath.quadTo(cx - r * 0.42f, cy - r * 0.25f, cx, cy - r * 0.95f);
+                shapePath.close();
+                c.drawPath(shapePath, iconPaint);
+                c.restore();
+                break;
+            }
+            case ADS_LT: {
+                // Precision optical crosshair
+                c.drawCircle(cx, cy, r * 0.65f, iconStrokePaint);
+                c.drawLine(cx - r, cy, cx - r * 0.32f, cy, iconStrokePaint);
+                c.drawLine(cx + r * 0.32f, cy, cx + r, cy, iconStrokePaint);
+                c.drawLine(cx, cy - r, cx, cy - r * 0.32f, iconStrokePaint);
+                c.drawLine(cx, cy + r * 0.32f, cx, cy + r, iconStrokePaint);
+                break;
+            }
+            case OVERKILL_RB:
+            case SQUAD_AGGRO: {
+                // Devil's Cartel skull icon
+                c.drawCircle(cx, cy - r * 0.14f, r * 0.62f, iconPaint);
+                tmpRect.set(cx - r * 0.40f, cy + r * 0.12f, cx + r * 0.40f, cy + r * 0.72f);
+                c.drawRoundRect(tmpRect, r * 0.15f, r * 0.15f, iconPaint);
+                iconPaint.setColor(0xDD1A0B0D);
+                c.drawCircle(cx - r * 0.24f, cy - r * 0.10f, r * 0.16f, iconPaint);
+                c.drawCircle(cx + r * 0.24f, cy - r * 0.10f, r * 0.16f, iconPaint);
+                break;
+            }
+            case COVER_A:
+            case SQUAD_HOLD: {
+                // Tactical ballistic shield
+                shapePath.reset();
+                shapePath.moveTo(cx, cy - r * 0.88f);
+                shapePath.lineTo(cx + r * 0.74f, cy - r * 0.54f);
+                shapePath.lineTo(cx + r * 0.62f, cy + r * 0.34f);
+                shapePath.lineTo(cx, cy + r * 0.90f);
+                shapePath.lineTo(cx - r * 0.62f, cy + r * 0.34f);
+                shapePath.lineTo(cx - r * 0.74f, cy - r * 0.54f);
+                shapePath.close();
+                c.drawPath(shapePath, iconPaint);
+                break;
+            }
+            case GRENADE_LB: {
+                // Frag grenade silhouette
+                c.drawCircle(cx, cy + r * 0.14f, r * 0.58f, iconPaint);
+                tmpRect.set(cx - r * 0.22f, cy - r * 0.78f, cx + r * 0.22f, cy - r * 0.38f);
+                c.drawRect(tmpRect, iconPaint);
+                c.drawLine(cx + r * 0.22f, cy - r * 0.64f, cx + r * 0.62f, cy - r * 0.24f, iconStrokePaint);
+                break;
+            }
+            case RELOAD_X: {
+                // Circular reload arrow
+                tmpRect.set(cx - r * 0.68f, cy - r * 0.68f, cx + r * 0.68f, cy + r * 0.68f);
+                c.drawArc(tmpRect, -40f, 290f, false, iconStrokePaint);
+                drawMiniTriangle(c, cx + r * 0.54f, cy - r * 0.44f, r * 0.26f, 130);
+                break;
+            }
+            case WEAPON_Y: {
+                // Dual opposite swap arrows
+                c.drawLine(cx - r * 0.68f, cy - r * 0.28f, cx + r * 0.68f, cy - r * 0.28f, iconStrokePaint);
+                c.drawLine(cx + r * 0.34f, cy - r * 0.56f, cx + r * 0.68f, cy - r * 0.28f, iconStrokePaint);
+                c.drawLine(cx - r * 0.68f, cy + r * 0.28f, cx + r * 0.68f, cy + r * 0.28f, iconStrokePaint);
+                c.drawLine(cx - r * 0.34f, cy + r * 0.56f, cx - r * 0.68f, cy + r * 0.28f, iconStrokePaint);
+                break;
+            }
+            case MELEE_B: {
+                // Combat dagger diagonal
+                c.drawLine(cx - r * 0.66f, cy + r * 0.66f, cx + r * 0.68f, cy - r * 0.68f, iconStrokePaint);
+                c.drawLine(cx - r * 0.44f, cy + r * 0.08f, cx - r * 0.08f, cy + r * 0.44f, iconStrokePaint);
+                break;
+            }
+            case AUTO_ADS_FIRE:
+            case SHOULDER_RS: {
+                // Corner target lock brackets
+                float b = r * 0.66f;
+                float arm = r * 0.34f;
+                c.drawLine(cx - b, cy - b, cx - b + arm, cy - b, iconStrokePaint);
+                c.drawLine(cx - b, cy - b, cx - b, cy - b + arm, iconStrokePaint);
+                c.drawLine(cx + b, cy - b, cx + b - arm, cy - b, iconStrokePaint);
+                c.drawLine(cx + b, cy - b, cx + b, cy - b + arm, iconStrokePaint);
+                c.drawLine(cx - b, cy + b, cx - b + arm, cy + b, iconStrokePaint);
+                c.drawLine(cx - b, cy + b, cx - b, cy + b - arm, iconStrokePaint);
+                c.drawLine(cx + b, cy + b, cx + b - arm, cy + b, iconStrokePaint);
+                c.drawLine(cx + b, cy + b, cx + b, cy + b - arm, iconStrokePaint);
+                c.drawCircle(cx, cy, r * 0.16f, iconPaint);
+                break;
+            }
+            case SQUAD_ADVANCE: {
+                // Forward chevrons >>
+                for (int i = -1; i <= 0; i++) {
+                    float ox = cx + i * r * 0.46f;
+                    c.drawLine(ox - r * 0.24f, cy - r * 0.54f, ox + r * 0.24f, cy, iconStrokePaint);
+                    c.drawLine(ox + r * 0.24f, cy, ox - r * 0.24f, cy + r * 0.54f, iconStrokePaint);
+                }
+                break;
+            }
+            case SQUAD_REGROUP: {
+                // Squad regroup dual dots
+                c.drawCircle(cx - r * 0.36f, cy - r * 0.20f, r * 0.24f, iconPaint);
+                c.drawCircle(cx + r * 0.36f, cy - r * 0.20f, r * 0.24f, iconPaint);
+                tmpRect.set(cx - r * 0.72f, cy + r * 0.14f, cx + r * 0.72f, cy + r * 0.66f);
+                c.drawRoundRect(tmpRect, r * 0.22f, r * 0.22f, iconPaint);
+                break;
+            }
+            case OBJECTIVE_BACK: {
+                c.drawCircle(cx, cy, r * 0.66f, iconStrokePaint);
+                c.drawCircle(cx, cy, r * 0.22f, iconPaint);
+                break;
+            }
+            case PAUSE_START: {
+                tmpRect.set(cx - r * 0.46f, cy - r * 0.62f, cx - r * 0.14f, cy + r * 0.62f);
+                c.drawRect(tmpRect, iconPaint);
+                tmpRect.set(cx + r * 0.14f, cy - r * 0.62f, cx + r * 0.46f, cy + r * 0.62f);
+                c.drawRect(tmpRect, iconPaint);
+                break;
+            }
+            default:
+                break;
         }
     }
 
@@ -525,6 +795,9 @@ public final class TouchControlsView extends View {
                         stickDynamicOriginY = y;
                     } else {
                         pressedControls.add(hit);
+                        if (hit.style == ControlStyle.SQUAD) {
+                            lastActiveSquadOrder = hit;
+                        }
                         if (hit == ControlId.ADS_LT && settings.adsToggleMode) {
                             adsToggledOn = !adsToggledOn;
                         }

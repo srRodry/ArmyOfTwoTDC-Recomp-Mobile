@@ -68,7 +68,7 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
-    private static final int PREFS_SCHEMA_VERSION = 3;
+    private static final int PREFS_SCHEMA_VERSION = 4;
 
     private final SharedPreferences sp;
 
@@ -81,7 +81,7 @@ public final class AppPrefs {
         s.preset = sp.getString("preset", PRESET_BALANCED_540);
         s.resolutionHeight = sp.getInt("resolutionHeight", 540);
         s.targetFps = sp.getInt("targetFps", 30);
-        s.catchUpSteps = sp.getInt("catchUpSteps", 3);
+        s.catchUpSteps = sp.getInt("catchUpSteps", 2);
         s.postAa = sp.getString("postAa", "fxaa");
         s.anisotropy = sp.getInt("anisotropy", 4);
         s.fillScreen = sp.getBoolean("fillScreen", true);
@@ -89,11 +89,15 @@ public final class AppPrefs {
         s.asyncOcclusion = sp.getBoolean("asyncOcclusion", true);
         int schemaVersion = sp.getInt("prefs_schema_version", 1);
         if (schemaVersion < PREFS_SCHEMA_VERSION) {
-            // v2.2 migration: enable multi-threaded async shader compilation (with
-            // async_skip_incomplete_frames = false and sync memexport) to eliminate stutters.
+            // v2.3 migration: keep async shaders on and cap catch-up steps on 30 FPS profiles
+            // so heavy combat scenes do not double-tick physics and overheat the SoC.
             s.asyncShaders = true;
+            if (s.targetFps <= 30 && s.catchUpSteps > 2) {
+                s.catchUpSteps = PRESET_BATTERY_30.equals(s.preset) ? 1 : 2;
+            }
             sp.edit()
                     .putBoolean("asyncShaders", true)
+                    .putInt("catchUpSteps", s.catchUpSteps)
                     .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
                     .apply();
         } else {
@@ -177,32 +181,36 @@ public final class AppPrefs {
             case PRESET_BATTERY_30:
                 s.resolutionHeight = 480;
                 s.targetFps = 30;
-                s.catchUpSteps = 2;
+                s.catchUpSteps = 1;
                 s.postAa = "none";
                 s.anisotropy = 2;
+                s.mountHdPack = false;
                 break;
             case PRESET_PERF_40:
                 s.resolutionHeight = highEnd ? 720 : 540;
                 s.targetFps = 40;
-                s.catchUpSteps = 3;
+                s.catchUpSteps = 2;
                 s.postAa = "fxaa";
                 s.anisotropy = 4;
+                s.mountHdPack = true;
                 break;
             case PRESET_MAX_60:
                 s.resolutionHeight = highEnd ? 720 : 540;
                 s.targetFps = 60;
-                s.catchUpSteps = 4;
+                s.catchUpSteps = 3;
                 s.postAa = highEnd ? "fxaa" : "none";
                 s.anisotropy = highEnd ? 8 : 4;
+                s.mountHdPack = true;
                 break;
             case PRESET_BALANCED_540:
             default:
                 s.preset = PRESET_BALANCED_540;
                 s.resolutionHeight = highEnd ? 720 : 540;
                 s.targetFps = 30;
-                s.catchUpSteps = 3;
+                s.catchUpSteps = 2;
                 s.postAa = "fxaa";
                 s.anisotropy = 4;
+                s.mountHdPack = true;
                 break;
         }
     }

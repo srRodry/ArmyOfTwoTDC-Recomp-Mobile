@@ -122,4 +122,30 @@
     <string name="hud_mute_audio">Mute Audio</string>
     <string name="hud_exit_game">Exit to Launcher</string>
     <string name="hud_demo_banner">INTERACTIVE TACTICAL HUD PREVIEW • STAGE libao2dc.so TO RUN GAME</string>
+
+    <!-- Tactical Cockpit & Real-Time Pause Console -->
+    <string name="btn_play_sub">DEPLOY COMBAT OPERATION</string>
+    <string name="footer_tactical">REXGLUE MOBILE v0.16.1 • ENG. RECOMP • NATIVE PORT // 2026</string>
+    <string name="console_title">REAL-TIME TACTICAL CONSOLE</string>
+    <string name="console_tab_perf">PERFORMANCE\n&amp; VULKAN</string>
+    <string name="console_tab_controls">CONTROLS\n&amp; GYRO</string>
+    <string name="console_tab_audio">AUDIO &amp;\nTACTICAL</string>
+    <string name="console_tab_saves">QUICK\nSAVES</string>
+    <string name="console_exit">EXIT TO\nLAUNCHER</string>
+    <string name="console_resume">RESUME\nOPERATION</string>
+    <string name="console_edit_hud">EDIT HUD\nLAYOUT</string>
+    <string name="console_cal_gyro">CALIBRATE\nGYROSCOPE</string>
+    <string name="console_snapshot">QUICK\nSNAPSHOT</string>
+    <string name="console_res_scale">RESOLUTION SCALE</string>
+    <string name="console_aa">ANTI-ALIASING</string>
+    <string name="console_gyro_sens">GYROSCOPE SENSITIVITY</string>
+    <string name="console_ctrl_profile">CONTROL PROFILE</string>
+    <string name="console_hud_opacity">HUD OPACITY</string>
+    <string name="console_aa_off">OFF</string>
+    <string name="console_aa_fxaa">FXAA ON</string>
+    <string name="console_aa_high">FXAA ULTRA</string>
+    <string name="console_prof_2f">2 FINGERS</string>
+    <string name="console_prof_3f">3 FINGERS</string>
+    <string name="console_prof_4f">4 FINGER CLAW</string>
+    <string name="console_gyro_calibrated">Gyroscope zeroed and calibrated.</string>
 </resources>

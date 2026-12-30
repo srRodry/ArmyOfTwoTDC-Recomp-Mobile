@@ -60,8 +60,8 @@ public final class TacticalUiHelper {
         backBtn.setText("←");
         backBtn.setTextSize(18);
         backBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        backBtn.setTextColor(ContextCompat.getColor(activity, R.color.ao2_amber_primary));
-        backBtn.setBackgroundResource(R.drawable.bg_tactical_card);
+        backBtn.setTextColor(ContextCompat.getColor(activity, R.color.ao2_amber_bright));
+        backBtn.setBackground(TacticalChrome.plate(activity, TacticalChrome.PlateStyle.STEEL_PILL, false));
         backBtn.setPadding(dp(activity, 14), dp(activity, 6), dp(activity, 14), dp(activity, 6));
         backBtn.setClickable(true);
         backBtn.setFocusable(true);
@@ -105,8 +105,8 @@ public final class TacticalUiHelper {
     public static LinearLayout addCard(Context ctx, ViewGroup parent) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_tactical_card);
-        int p = dp(ctx, 12);
+        card.setBackground(TacticalChrome.plate(ctx, TacticalChrome.PlateStyle.GUNMETAL_CARD, true));
+        int p = dp(ctx, 14);
         card.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -235,8 +235,8 @@ public final class TacticalUiHelper {
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setTextSize(13);
         btn.setLetterSpacing(0.06f);
-        btn.setTextColor(ContextCompat.getColor(ctx, R.color.ao2_text_on_amber));
-        btn.setBackgroundResource(R.drawable.bg_play_cta);
+        btn.setTextColor(0xFFFFD89B);
+        btn.setBackground(TacticalChrome.plate(ctx, TacticalChrome.PlateStyle.CRIMSON_CTA, true));
         btn.setClickable(true);
         btn.setFocusable(true);
         btn.setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12));
@@ -256,8 +256,8 @@ public final class TacticalUiHelper {
         btn.setGravity(Gravity.CENTER);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setTextSize(12);
-        btn.setTextColor(ContextCompat.getColor(ctx, R.color.ao2_amber_bright));
-        btn.setBackgroundResource(R.drawable.bg_tactical_card);
+        btn.setTextColor(0xFFFFC966);
+        btn.setBackground(TacticalChrome.plate(ctx, TacticalChrome.PlateStyle.SECONDARY_CTA, false));
         btn.setClickable(true);
         btn.setFocusable(true);
         btn.setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));

@@ -35,7 +35,6 @@ import com.ao2dc.recomp.mobile.core.DriverStore;
 import com.ao2dc.recomp.mobile.core.GpuProfiler;
 import com.ao2dc.recomp.mobile.core.SaveBackupStore;
 import com.ao2dc.recomp.mobile.core.TomlConfigWriter;
-import com.ao2dc.recomp.mobile.hud.PerfHudView;
 import com.ao2dc.recomp.mobile.hud.TacticalDrawerView;
 
 import java.util.Map;
@@ -47,12 +46,12 @@ import dev.rexglue.app.ReXActivity;
  * Army of Two: The Devil's Cartel Mobile.
  *
  * Responsibilities:
- *   1. Injects multi-GPU Vulkan, AdrenoTools Turnip, ADPF, and pipeline-cache env vars BEFORE
- *      SDL3 loads libao2dc.so.
- *   2. Layers the tactical TouchControlsView, GyroAimController, PerfHudView, and
- *      TacticalDrawerView seamlessly over the SDL3 Vulkan surface.
+ *   1. Injects multi-GPU Vulkan, AdrenoTools Turnip (staged to internal ext4), ADPF, and
+ *      pipeline-cache env vars BEFORE SDL3 loads libao2dc.so.
+ *   2. Layers the tactical TouchControlsView, GyroAimController, and integrated
+ *      TacticalDrawerView (top-left skull command + single-line telemetry strip + full-screen
+ *      "PAINEL TÁTICO EM TEMPO REAL" console) seamlessly over the SDL3 Vulkan surface.
  *   3. Translates Xbox 360 rumble callbacks (onNativeRumble) into Android haptic bursts.
- *   4. Supports interactive HUD preview / layout editing even when libao2dc.so is not yet bundled.
  */
 public final class Ao2dcGameActivity extends ReXActivity {
     private static final String TAG = "AO2DC-Game";
@@ -67,7 +66,6 @@ public final class Ao2dcGameActivity extends ReXActivity {
     private AppPrefs.SettingsSnapshot settings;
 
     private TouchControlsView touchControlsView;
-    private PerfHudView perfHudView;
     private TacticalDrawerView drawerView;
     private GyroAimController gyroController;
     private GamepadRemapper gamepadRemapper;
@@ -82,13 +80,13 @@ public final class Ao2dcGameActivity extends ReXActivity {
     private final Runnable perfPollRunnable = new Runnable() {
         @Override
         public void run() {
-            if (perfHudView != null && perfHudView.getVisibility() == View.VISIBLE) {
+            if (drawerView != null && (settings.showPerfHud || drawerView.isExpanded())) {
                 if (NativeBridge.getPerfTelemetry(telemetryBuf)) {
-                    perfHudView.updateTelemetry(
+                    drawerView.updateTelemetry(
                             telemetryBuf[0], telemetryBuf[1], telemetryBuf[2], telemetryBuf[3]);
                 } else if (previewMode) {
                     float target = Math.max(30f, settings.targetFps);
-                    perfHudView.updateTelemetry(target, 1000f / target, target * 0.96f, 34.5f);
+                    drawerView.updateTelemetry(target, 1000f / target, target * 0.96f, 38.0f);
                 }
             }
             uiHandler.postDelayed(this, 350);
@@ -193,32 +191,15 @@ public final class Ao2dcGameActivity extends ReXActivity {
             }
         }
 
-        // 3. Performance Telemetry HUD (top-right — use RelativeLayout rules when hosted by SDLActivity)
-        perfHudView = new PerfHudView(this);
-        perfHudView.configure(settings.targetFps, gpuProfile.badgeText);
-        perfHudView.setVisibility(settings.showPerfHud ? View.VISIBLE : View.GONE);
-        if (host instanceof android.widget.RelativeLayout) {
-            android.widget.RelativeLayout.LayoutParams plp =
-                    new android.widget.RelativeLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            plp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP);
-            plp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
-            plp.setMargins(0, 10, 10, 0);
-            host.addView(perfHudView, plp);
-        } else {
-            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            plp.gravity = Gravity.TOP | Gravity.END;
-            plp.setMargins(0, 10, 10, 0);
-            host.addView(perfHudView, plp);
-        }
-
-        // 4. Slide-over Tactical Quick Menu (top-left)
+        // 3. Integrated Top-Left [Skull ☰ AO2 + Telemetry] Bar & Full-Screen Real-Time Console
         drawerView = new TacticalDrawerView(this);
+        String shortDriver = AppPrefs.DRIVER_CUSTOM.equals(settings.driverMode)
+                ? "TURNIP" : "VULKAN";
+        drawerView.configureHardware(settings.targetFps, gpuProfile.badgeText, shortDriver, settings.bigCoreAdpf);
         host.addView(drawerView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 5. Gyroscope Aim & Physical Gamepad auto-hide
+        // 4. Gyroscope Aim & Physical Gamepad auto-hide
         gyroController = new GyroAimController(this);
         gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
         gyroController.setListener((gx, gy) -> touchControlsView.updateGyroTelemetry(gx, gy));
@@ -239,7 +220,7 @@ public final class Ao2dcGameActivity extends ReXActivity {
             @Override
             public void onLayoutSaved(Map<TouchControlModel.ControlId, TouchControlModel.ControlPlacement> layout) {
                 layoutStore.saveLayout(settings.touchPreset, layout);
-                Toast.makeText(Ao2dcGameActivity.this, "Touch layout saved.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(Ao2dcGameActivity.this, "Layout salvo!", Toast.LENGTH_SHORT).show();
             }
 
             @Override
@@ -259,7 +240,7 @@ public final class Ao2dcGameActivity extends ReXActivity {
             @Override
             public void onToggleCombatMenuMode() {
                 touchControlsView.setMenuMode(!touchControlsView.isMenuMode());
-                syncDrawerLabels();
+                syncDrawerState();
             }
 
             @Override
@@ -269,42 +250,68 @@ public final class Ao2dcGameActivity extends ReXActivity {
             }
 
             @Override
-            public void onCycleTouchPreset() {
-                String next;
-                if (AppPrefs.TOUCH_PRESET_2F.equals(settings.touchPreset)) {
-                    next = AppPrefs.TOUCH_PRESET_3F;
-                } else if (AppPrefs.TOUCH_PRESET_3F.equals(settings.touchPreset)) {
-                    next = AppPrefs.TOUCH_PRESET_4F;
-                } else if (AppPrefs.TOUCH_PRESET_4F.equals(settings.touchPreset)) {
-                    next = AppPrefs.TOUCH_PRESET_CLASSIC;
-                } else {
-                    next = AppPrefs.TOUCH_PRESET_2F;
-                }
-                settings.touchPreset = next;
+            public void onSelectTouchPreset(String presetId) {
+                settings.touchPreset = presetId;
                 prefs.save(settings);
-                touchControlsView.setLayoutMap(layoutStore.loadLayout(next));
-                syncDrawerLabels();
+                touchControlsView.setLayoutMap(layoutStore.loadLayout(presetId));
+                syncDrawerState();
             }
 
             @Override
-            public void onCycleGyroMode() {
-                if (AppPrefs.GYRO_OFF.equals(settings.gyroMode)) {
-                    settings.gyroMode = AppPrefs.GYRO_ADS_ONLY;
-                } else if (AppPrefs.GYRO_ADS_ONLY.equals(settings.gyroMode)) {
-                    settings.gyroMode = AppPrefs.GYRO_ALWAYS;
-                } else {
-                    settings.gyroMode = AppPrefs.GYRO_OFF;
-                }
+            public void onSelectGyroMode(String gyroMode) {
+                settings.gyroMode = gyroMode;
                 prefs.save(settings);
                 gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
-                syncDrawerLabels();
+                syncDrawerState();
+            }
+
+            @Override
+            public void onGyroSensitivityChanged(float sensitivity) {
+                settings.gyroSensitivity = sensitivity;
+                prefs.save(settings);
+                gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
+            }
+
+            @Override
+            public void onHudOpacityChanged(int opacityPercent) {
+                settings.hudOpacity = opacityPercent;
+                prefs.save(settings);
+                touchControlsView.applySettings(settings);
+            }
+
+            @Override
+            public void onSelectResolutionHeight(int height) {
+                settings.resolutionHeight = height;
+                prefs.save(settings);
+                persistTomlQuietly();
+                Toast.makeText(Ao2dcGameActivity.this,
+                        height + "p salvo (aplica na próxima inicialização).", Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onSelectAntiAliasing(String aaMode) {
+                settings.postAa = aaMode;
+                prefs.save(settings);
+                NativeBridge.setRuntimeOption("gpu.xenos.swap_post_effect", aaMode);
+                persistTomlQuietly();
             }
 
             @Override
             public void onTogglePerfHud() {
                 settings.showPerfHud = !settings.showPerfHud;
                 prefs.save(settings);
-                perfHudView.setVisibility(settings.showPerfHud ? View.VISIBLE : View.GONE);
+                syncDrawerState();
+            }
+
+            @Override
+            public void onCalibrateGyro() {
+                if (gyroController != null) {
+                    gyroController.stop();
+                    gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
+                    gyroController.start();
+                }
+                Toast.makeText(Ao2dcGameActivity.this,
+                        R.string.console_gyro_calibrated, Toast.LENGTH_SHORT).show();
             }
 
             @Override
@@ -318,14 +325,22 @@ public final class Ao2dcGameActivity extends ReXActivity {
                     }
                 }
                 Toast.makeText(Ao2dcGameActivity.this,
-                        ok ? "Save snapshot queued!" : "Save backup failed.", Toast.LENGTH_SHORT).show();
+                        ok ? "Snapshot de save agendado!" : "Falha no snapshot de save.",
+                        Toast.LENGTH_SHORT).show();
             }
 
             @Override
             public void onToggleMuteAudio() {
                 audioMuted = !audioMuted;
                 NativeBridge.setAudioPaused(audioMuted);
-                syncDrawerLabels();
+                syncDrawerState();
+            }
+
+            @Override
+            public void onToggleHaptics() {
+                settings.hapticsEnabled = !settings.hapticsEnabled;
+                prefs.save(settings);
+                syncDrawerState();
             }
 
             @Override
@@ -335,28 +350,26 @@ public final class Ao2dcGameActivity extends ReXActivity {
             }
         });
 
-        syncDrawerLabels();
+        syncDrawerState();
         if (openEditorImmediately) {
             drawerView.setVisibility(View.GONE);
             touchControlsView.setEditMode(true);
         }
     }
 
-    private void syncDrawerLabels() {
-        String pLbl;
-        switch (settings.touchPreset) {
-            case AppPrefs.TOUCH_PRESET_3F: pLbl = "3F Claw"; break;
-            case AppPrefs.TOUCH_PRESET_4F: pLbl = "4F Pro"; break;
-            case AppPrefs.TOUCH_PRESET_CLASSIC: pLbl = "Classic"; break;
-            default: pLbl = "2F Tactical"; break;
+    private void syncDrawerState() {
+        if (drawerView != null && touchControlsView != null) {
+            drawerView.syncState(settings, touchControlsView.isMenuMode(), audioMuted);
         }
-        String gLbl;
-        switch (settings.gyroMode) {
-            case AppPrefs.GYRO_ALWAYS: gLbl = "Always"; break;
-            case AppPrefs.GYRO_ADS_ONLY: gLbl = "ADS-Only"; break;
-            default: gLbl = "Off"; break;
+    }
+
+    private void persistTomlQuietly() {
+        try {
+            String toml = TomlConfigWriter.renderToml(
+                    settings, gpuProfile, storage.getPipelineCacheFile().getAbsolutePath());
+            TomlConfigWriter.writeToFile(storage.getConfigTomlFile(), toml);
+        } catch (Throwable ignored) {
         }
-        drawerView.syncLabels(touchControlsView.isMenuMode(), pLbl, gLbl, audioMuted);
     }
 
     /** Called via JNI from src/android/ao2dc_jni.cpp when the Xbox 360 game sends rumble. */
@@ -449,7 +462,6 @@ public final class Ao2dcGameActivity extends ReXActivity {
         NativeBridge.registerCallbacks(null);
         NativeBridge.requestShutdown();
         super.onDestroy();
-        // Isolated :game process exits cleanly so Vulkan/Xenos state never leaks between runs
         if (!previewMode) {
             Process.killProcess(Process.myPid());
         }

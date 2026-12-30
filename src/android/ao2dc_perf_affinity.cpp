@@ -216,8 +216,17 @@ void ApplyPerformanceThreadHints() {
   }
 
   const int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
-  // 16.666 ms target work duration keeps ADPF clocks responsive for 30/40/60 FPS budgets.
-  GetAdpf().InitForThread(tid, 16666667LL);
+  // Match ADPF target work duration to the active profile FPS (30 -> 33.3ms, 40 -> 25ms, 60 -> 16.6ms)
+  // so 30 FPS / Battery profiles do not over-boost SoC voltages into thermal throttling.
+  int target_fps = 30;
+  if (const char* fps_env = std::getenv("AO2DC_TARGET_FPS"); fps_env && fps_env[0] != '\0') {
+    const int parsed = std::atoi(fps_env);
+    if (parsed >= 24 && parsed <= 120) {
+      target_fps = parsed;
+    }
+  }
+  const int64_t target_ns = 1000000000LL / static_cast<int64_t>(target_fps);
+  GetAdpf().InitForThread(tid, target_ns);
 #endif
 }
 

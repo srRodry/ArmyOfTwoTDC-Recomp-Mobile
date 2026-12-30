@@ -1,12 +1,10 @@
 package com.ao2dc.recomp.mobile.ui;
 
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -18,17 +16,15 @@ import com.ao2dc.recomp.mobile.controls.TouchControlsView;
 import com.ao2dc.recomp.mobile.controls.TouchLayoutStore;
 import com.ao2dc.recomp.mobile.core.AppPrefs;
 import com.ao2dc.recomp.mobile.core.GpuProfiler;
-import com.ao2dc.recomp.mobile.hud.PerfHudView;
 import com.ao2dc.recomp.mobile.hud.TacticalDrawerView;
 
 import java.util.Map;
 
 /**
- * Safe standalone Interactive HUD Preview & On-Screen Layout Editor Activity.
+ * Standalone Interactive Tactical HUD Preview & On-Screen Layout Editor Activity.
  *
- * Works identically in both full-native APKs (without booting SDL_main / Vulkan game loop) and
- * APK shell builds, allowing players to test drag-to-look, auto-sprint, gyro aim, presets, and
- * drag/resize every tactical AO2DC button live.
+ * Allows testing drag-to-look, auto-sprint, gyro aim, the new Army of Two Real-Time Tactical
+ * Console, presets, and dragging/scaling every tactical button live without starting the game.
  */
 public final class LayoutEditorActivity extends AppCompatActivity {
 
@@ -39,7 +35,6 @@ public final class LayoutEditorActivity extends AppCompatActivity {
     private AppPrefs.SettingsSnapshot settings;
     private TouchControlsView touchControlsView;
     private TacticalDrawerView drawerView;
-    private PerfHudView perfHudView;
     private GyroAimController gyroController;
 
     @Override
@@ -64,30 +59,11 @@ public final class LayoutEditorActivity extends AppCompatActivity {
         root.addView(touchControlsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView banner = new TextView(this);
-        banner.setText(R.string.hud_demo_banner);
-        banner.setTextSize(10.5f);
-        banner.setTextColor(0xFFFFC457);
-        banner.setBackgroundColor(0xBB10141B);
-        banner.setPadding(22, 8, 22, 8);
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        blp.topMargin = 10;
-        root.addView(banner, blp);
-
-        perfHudView = new PerfHudView(this);
-        perfHudView.configure(settings.targetFps, gpu.badgeText);
-        perfHudView.updateTelemetry(settings.targetFps, 1000f / Math.max(30, settings.targetFps),
-                settings.targetFps * 0.97f, 34.0f);
-        perfHudView.setVisibility(settings.showPerfHud ? View.VISIBLE : View.GONE);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.gravity = Gravity.TOP | Gravity.END;
-        plp.setMargins(0, 10, 10, 0);
-        root.addView(perfHudView, plp);
-
         drawerView = new TacticalDrawerView(this);
+        String shortDriver = AppPrefs.DRIVER_CUSTOM.equals(settings.driverMode) ? "TURNIP" : "VULKAN";
+        drawerView.configureHardware(settings.targetFps, gpu.badgeText, shortDriver, settings.bigCoreAdpf);
+        drawerView.updateTelemetry(settings.targetFps, 1000f / Math.max(30, settings.targetFps),
+                settings.targetFps * 0.97f, 44.0f);
         root.addView(drawerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -107,13 +83,12 @@ public final class LayoutEditorActivity extends AppCompatActivity {
             @Override
             public void onLayoutSaved(Map<TouchControlModel.ControlId, TouchControlModel.ControlPlacement> layout) {
                 layoutStore.saveLayout(settings.touchPreset, layout);
-                Toast.makeText(LayoutEditorActivity.this, "Layout saved!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(LayoutEditorActivity.this, "Layout salvo!", Toast.LENGTH_SHORT).show();
             }
 
             @Override
             public void onLayoutEditExited() {
                 drawerView.setVisibility(View.VISIBLE);
-                banner.setVisibility(View.VISIBLE);
             }
 
             @Override
@@ -130,55 +105,82 @@ public final class LayoutEditorActivity extends AppCompatActivity {
             @Override
             public void onOpenLayoutEditor() {
                 drawerView.setVisibility(View.GONE);
-                banner.setVisibility(View.GONE);
                 touchControlsView.setEditMode(true);
             }
 
             @Override
-            public void onCycleTouchPreset() {
-                if (AppPrefs.TOUCH_PRESET_2F.equals(settings.touchPreset)) {
-                    settings.touchPreset = AppPrefs.TOUCH_PRESET_3F;
-                } else if (AppPrefs.TOUCH_PRESET_3F.equals(settings.touchPreset)) {
-                    settings.touchPreset = AppPrefs.TOUCH_PRESET_4F;
-                } else if (AppPrefs.TOUCH_PRESET_4F.equals(settings.touchPreset)) {
-                    settings.touchPreset = AppPrefs.TOUCH_PRESET_CLASSIC;
-                } else {
-                    settings.touchPreset = AppPrefs.TOUCH_PRESET_2F;
-                }
+            public void onSelectTouchPreset(String presetId) {
+                settings.touchPreset = presetId;
                 prefs.save(settings);
-                touchControlsView.setLayoutMap(layoutStore.loadLayout(settings.touchPreset));
+                touchControlsView.setLayoutMap(layoutStore.loadLayout(presetId));
                 syncDrawer();
             }
 
             @Override
-            public void onCycleGyroMode() {
-                if (AppPrefs.GYRO_OFF.equals(settings.gyroMode)) {
-                    settings.gyroMode = AppPrefs.GYRO_ADS_ONLY;
-                } else if (AppPrefs.GYRO_ADS_ONLY.equals(settings.gyroMode)) {
-                    settings.gyroMode = AppPrefs.GYRO_ALWAYS;
-                } else {
-                    settings.gyroMode = AppPrefs.GYRO_OFF;
-                }
+            public void onSelectGyroMode(String gyroMode) {
+                settings.gyroMode = gyroMode;
                 prefs.save(settings);
                 gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
                 syncDrawer();
             }
 
             @Override
+            public void onGyroSensitivityChanged(float sensitivity) {
+                settings.gyroSensitivity = sensitivity;
+                prefs.save(settings);
+                gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
+            }
+
+            @Override
+            public void onHudOpacityChanged(int opacityPercent) {
+                settings.hudOpacity = opacityPercent;
+                prefs.save(settings);
+                touchControlsView.applySettings(settings);
+            }
+
+            @Override
+            public void onSelectResolutionHeight(int height) {
+                settings.resolutionHeight = height;
+                prefs.save(settings);
+            }
+
+            @Override
+            public void onSelectAntiAliasing(String aaMode) {
+                settings.postAa = aaMode;
+                prefs.save(settings);
+            }
+
+            @Override
             public void onTogglePerfHud() {
                 settings.showPerfHud = !settings.showPerfHud;
                 prefs.save(settings);
-                perfHudView.setVisibility(settings.showPerfHud ? View.VISIBLE : View.GONE);
+                syncDrawer();
+            }
+
+            @Override
+            public void onCalibrateGyro() {
+                gyroController.stop();
+                gyroController.configure(settings.gyroMode, settings.gyroSensitivity, settings.invertY);
+                gyroController.start();
+                Toast.makeText(LayoutEditorActivity.this,
+                        R.string.console_gyro_calibrated, Toast.LENGTH_SHORT).show();
             }
 
             @Override
             public void onQuickSaveBackup() {
                 Toast.makeText(LayoutEditorActivity.this,
-                        "Quick Save works during live gameplay.", Toast.LENGTH_SHORT).show();
+                        "Snapshot de save disponível durante o jogo.", Toast.LENGTH_SHORT).show();
             }
 
             @Override
             public void onToggleMuteAudio() {}
+
+            @Override
+            public void onToggleHaptics() {
+                settings.hapticsEnabled = !settings.hapticsEnabled;
+                prefs.save(settings);
+                syncDrawer();
+            }
 
             @Override
             public void onExitToLauncher() {
@@ -189,26 +191,12 @@ public final class LayoutEditorActivity extends AppCompatActivity {
         syncDrawer();
         if (startEditing) {
             drawerView.setVisibility(View.GONE);
-            banner.setVisibility(View.GONE);
             touchControlsView.setEditMode(true);
         }
     }
 
     private void syncDrawer() {
-        String pLbl;
-        switch (settings.touchPreset) {
-            case AppPrefs.TOUCH_PRESET_3F: pLbl = "3F Claw"; break;
-            case AppPrefs.TOUCH_PRESET_4F: pLbl = "4F Pro"; break;
-            case AppPrefs.TOUCH_PRESET_CLASSIC: pLbl = "Classic"; break;
-            default: pLbl = "2F Tactical"; break;
-        }
-        String gLbl;
-        switch (settings.gyroMode) {
-            case AppPrefs.GYRO_ALWAYS: gLbl = "Always"; break;
-            case AppPrefs.GYRO_ADS_ONLY: gLbl = "ADS-Only"; break;
-            default: gLbl = "Off"; break;
-        }
-        drawerView.syncLabels(touchControlsView.isMenuMode(), pLbl, gLbl, false);
+        drawerView.syncState(settings, touchControlsView.isMenuMode(), false);
     }
 
     private void applyImmersive() {

@@ -47,29 +47,29 @@ public final class TouchLayoutStore {
     public static Map<ControlId, ControlPlacement> buildPresetDefaults(String presetId) {
         Map<ControlId, ControlPlacement> map = new EnumMap<>(ControlId.class);
 
-        // Baseline: 2-Finger Tactical (ergonomic third-person cover shooter layout for AO2DC)
-        put(map, ControlId.LEFT_STICK,     0.13f, 0.72f, 1.05f, true);
-        put(map, ControlId.FIRE_RIGHT,     0.87f, 0.68f, 1.15f, true);
-        put(map, ControlId.FIRE_LEFT,      0.11f, 0.28f, 0.95f, false); // enabled in 3F/4F Claw
-        put(map, ControlId.ADS_LT,         0.75f, 0.56f, 1.00f, true);
-        put(map, ControlId.AUTO_ADS_FIRE,  0.88f, 0.44f, 0.92f, true);
-        put(map, ControlId.COVER_A,        0.74f, 0.80f, 1.10f, true);
-        put(map, ControlId.OVERKILL_RB,    0.62f, 0.78f, 1.05f, true);
-        put(map, ControlId.RELOAD_X,       0.84f, 0.87f, 0.95f, true);
-        put(map, ControlId.WEAPON_Y,       0.94f, 0.83f, 0.90f, true);
-        put(map, ControlId.GRENADE_LB,     0.64f, 0.57f, 0.92f, true);
-        put(map, ControlId.MELEE_B,        0.94f, 0.60f, 0.90f, true);
-        put(map, ControlId.SHOULDER_RS,    0.76f, 0.36f, 0.85f, true);
+        // Baseline: 2-Finger Tactical (Army of Two: The Devil's Cartel combat HUD layout)
+        put(map, ControlId.LEFT_STICK,     0.12f, 0.76f, 1.08f, true);
+        put(map, ControlId.FIRE_LEFT,      0.22f, 0.61f, 0.92f, true);
+        put(map, ControlId.FIRE_RIGHT,     0.86f, 0.72f, 1.15f, true);
+        put(map, ControlId.ADS_LT,         0.76f, 0.60f, 1.08f, true);
+        put(map, ControlId.AUTO_ADS_FIRE,  0.87f, 0.52f, 0.88f, true);
+        put(map, ControlId.COVER_A,        0.74f, 0.83f, 1.08f, true);
+        put(map, ControlId.OVERKILL_RB,    0.63f, 0.83f, 1.12f, true);
+        put(map, ControlId.RELOAD_X,       0.84f, 0.90f, 0.88f, true);
+        put(map, ControlId.WEAPON_Y,       0.94f, 0.85f, 0.86f, true);
+        put(map, ControlId.GRENADE_LB,     0.65f, 0.64f, 0.88f, true);
+        put(map, ControlId.MELEE_B,        0.95f, 0.64f, 0.86f, true);
+        put(map, ControlId.SHOULDER_RS,    0.76f, 0.43f, 0.82f, true);
 
-        // Partner AI Tactical Squad Command Strip (top-left, one tap away)
-        put(map, ControlId.SQUAD_ADVANCE,  0.22f, 0.14f, 0.88f, true);
-        put(map, ControlId.SQUAD_REGROUP,  0.29f, 0.14f, 0.88f, true);
-        put(map, ControlId.SQUAD_HOLD,     0.36f, 0.14f, 0.88f, true);
-        put(map, ControlId.SQUAD_AGGRO,    0.43f, 0.14f, 0.88f, true);
+        // Partner AI Tactical Squad Command Strip (docked right below top-left AO2 command bar)
+        put(map, ControlId.SQUAD_ADVANCE,  0.19f, 0.15f, 0.88f, true);
+        put(map, ControlId.SQUAD_REGROUP,  0.27f, 0.15f, 0.88f, true);
+        put(map, ControlId.SQUAD_HOLD,     0.35f, 0.15f, 0.88f, true);
+        put(map, ControlId.SQUAD_AGGRO,    0.43f, 0.15f, 0.88f, true);
 
-        // System triggers (top center-right)
-        put(map, ControlId.OBJECTIVE_BACK, 0.53f, 0.11f, 0.85f, true);
-        put(map, ControlId.PAUSE_START,    0.60f, 0.11f, 0.85f, true);
+        // System triggers (top-right beveled tactical plates)
+        put(map, ControlId.OBJECTIVE_BACK, 0.82f, 0.08f, 0.92f, true);
+        put(map, ControlId.PAUSE_START,    0.92f, 0.08f, 0.92f, true);
 
         if (AppPrefs.TOUCH_PRESET_3F.equals(presetId)) {
             // 3-Finger Claw: left index fires at top-left, right thumb focuses on camera + ADS/Cover

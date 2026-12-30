@@ -1,0 +1,436 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index aa0790e..fb4eb95 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -677,6 +677,52 @@ void CommandProcessor::StorePacketDword(u32 address, u32 value) {
+   OnPacketMemoryWrite(address & kPhysicalAddressMask & ~u32(3), sizeof(u32));
+ }
+ 
++void CommandProcessor::WriteGuestFenceValue(u32 address, u32 value) {
++  DrainDeferredGuestWrites(false);
++  if (!deferred_guest_writes_.empty() || HasPendingGpuGuestWrites()) {
++    deferred_guest_writes_.push_back(DeferredGuestWrite{address, value});
++    return;
++  }
++  StorePacketDword(address, value);
++}
++
++void CommandProcessor::WriteGuestMemoryOrdered(u32 address, u32 value) {
++  if (!deferred_guest_writes_.empty()) {
++    deferred_guest_writes_.push_back(DeferredGuestWrite{address, value});
++    return;
++  }
++  StorePacketDword(address, value);
++}
++
++void CommandProcessor::OrderGuestMemoryRead(u32 address) {
++  if (deferred_guest_writes_.empty()) {
++    return;
++  }
++  const u32 target = address & kPhysicalAddressMask & ~u32(3);
++  for (const DeferredGuestWrite& write : deferred_guest_writes_) {
++    if ((write.address & kPhysicalAddressMask & ~u32(3)) == target) {
++      DrainDeferredGuestWrites(true);
++      return;
++    }
++  }
++}
++
++void CommandProcessor::DrainDeferredGuestWrites(bool await) {
++  if (deferred_guest_writes_.empty()) {
++    return;
++  }
++  if (await) {
++    FlushGuestMemoryWrites();
++  } else if (!PollGuestMemoryWrites()) {
++    return;
++  }
++  while (!deferred_guest_writes_.empty()) {
++    const DeferredGuestWrite write = deferred_guest_writes_.front();
++    deferred_guest_writes_.pop_front();
++    StorePacketDword(write.address, write.value);
++  }
++}
++
+ void CommandProcessor::SyncCoherency() {
+   // Volatile because this may be called from the WAIT_REG_MEM loop.
+   volatile u32* regs_volatile = register_file_->values;
+@@ -743,6 +789,7 @@ u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
+   primary_reader_ = nullptr;
+ 
+   OnPrimaryBufferEnd();
++  DrainDeferredGuestWrites(false);
+ 
+   return write_index;
+ }
+@@ -1161,6 +1208,9 @@ void CommandProcessor::WaitForRegisterOrMemory([[maybe_unused]] memory::RingBuff
+     }
+     return matched;
+   };
++  if (is_memory) {
++    OrderGuestMemoryRead(poll_reg_addr);
++  }
+   if (is_matched()) {
+     return;
+   }
+@@ -1185,6 +1235,9 @@ void CommandProcessor::WaitForRegisterOrMemory([[maybe_unused]] memory::RingBuff
+           is_memory, poll_reg_addr, wait_function, cur_val, mask, ref);
+     }
+     PrepareForWait(is_memory, poll_reg_addr, attempts);
++    if (is_memory) {
++      DrainDeferredGuestWrites(attempts >= 1);
++    }
+     back_off();
+     if (wait >= 0x100) {
+       rex::platform::SyncMemory();
+@@ -1226,7 +1279,7 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
+ 
+   u32 reg_val = ReadRegisterValue(reg_addr);
+ 
+-  StorePacketDword(mem_addr, reg_val);
++  WriteGuestFenceValue(mem_addr, reg_val);
+ 
+   return true;
+ }
+@@ -1236,7 +1289,7 @@ bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader,
+   u32 write_addr = reader->ReadAndSwap<u32>();
+   for (u32 i = 0; i < count - 1; i++) {
+     u32 write_data = reader->ReadAndSwap<u32>();
+-    StorePacketDword(write_addr, write_data);
++    WriteGuestFenceValue(write_addr, write_data);
+     write_addr += 4;
+   }
+ 
+@@ -1254,6 +1307,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
+   u32 write_data = reader->ReadAndSwap<u32>();
+   u32 value;
+   if (wait_info & 0x10) {
++    OrderGuestMemoryRead(poll_reg_addr);
+     value = LoadAcquireSwapped(physical_memory_, poll_reg_addr);
+   } else {
+     value = ReadRegisterValue(poll_reg_addr);
+@@ -1291,7 +1345,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
+   }
+   if (matched) {
+     if (wait_info & 0x100) {
+-      StorePacketDword(write_reg_addr, write_data);
++      WriteGuestMemoryOrdered(write_reg_addr, write_data);
+     } else {
+       WriteRegister(write_reg_addr, write_data);
+     }
+@@ -1305,12 +1359,12 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE(memory::RingBuffer* reader
+   WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
+   if (count == 1) {
+   } else if (count == 3) {
+-    // Fence form: address + value, like EVENT_WRITE_SHD. Dropping this silently in Release
+-    // builds leaves guests waiting on the fence value deadlocked.
++    // Fence form: address + value, like EVENT_WRITE_SHD. Defer behind in-flight memexport
++    // readbacks so the GPU stays pipelined without mid-frame stalls.
+     u32 address = reader->ReadAndSwap<u32>();
+     u32 value = reader->ReadAndSwap<u32>();
+     OnFencePacket();
+-    StorePacketDword(address, value);
++    WriteGuestFenceValue(address, value);
+   } else {
+     REX_ASSERT_ALWAYS();
+     reader->AdvanceRead((count - 1) * sizeof(u32));
+@@ -1333,7 +1387,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
+   } else {
+     data_value = value;
+   }
+-  StorePacketDword(address, data_value);
++  WriteGuestFenceValue(address, data_value);
+   return true;
+ }
+ 
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index a38cd5e..b54b324 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -14,6 +14,7 @@
+ #include <atomic>
+ #include <bit>
+ #include <cstring>
++#include <deque>
+ #include <memory>
+ #include <mutex>
+ #include <queue>
+@@ -282,6 +283,20 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void OnFetchCacheInvalidate() {}
+   /** Called before PM4 fence packets (MEM_WRITE / EVENT_WRITE / EVENT_WRITE_SHD) write guest RAM. */
+   virtual void OnFencePacket() {}
++  /** True when the backend has asynchronous GPU->guest writes (e.g. memexport) still in flight. */
++  virtual bool HasPendingGpuGuestWrites() const { return false; }
++  /** Non-blocking poll: publishes any completed async GPU->guest writes; returns true when none remain. */
++  virtual bool PollGuestMemoryWrites() { return true; }
++  /** Blocking flush: awaits and publishes all pending async GPU->guest writes. */
++  virtual void FlushGuestMemoryWrites() {}
++  /** Writes a PM4 fence dword immediately or defers it behind in-flight GPU memexport writes. */
++  void WriteGuestFenceValue(u32 address, u32 value);
++  /** Writes a PM4 memory dword in order behind any already-deferred fence writes. */
++  void WriteGuestMemoryOrdered(u32 address, u32 value);
++  /** Ensures any deferred fence write targeting address is flushed before a packet reads it. */
++  void OrderGuestMemoryRead(u32 address);
++  /** Publishes deferred fence writes once in-flight GPU writes finish (blocking only if await=true). */
++  void DrainDeferredGuestWrites(bool await);
+   /**
+    * Called whenever the command processor is about to wait for work to arrive, and for every
+    * WAIT_REG_MEM poll that did not match, before the back-off.
+@@ -461,6 +476,12 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+ 
+   const Setting<bool>* driver_readback_memexport_ = nullptr;
+ 
++  struct DeferredGuestWrite {
++    u32 address = 0;
++    u32 value = 0;
++  };
++  std::deque<DeferredGuestWrite> deferred_guest_writes_;
++
+  private:
+   /** Stores the ring read pointer to the write-back address, when write-back is enabled. */
+   void PublishReadPointer(u32 index);
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator.h b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+index 5592510..a360267 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator.h
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+@@ -38,7 +38,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+      * Added to PipelineDescription::kVersion for the pipeline storage version. Only ever increase
+      * it, on incompatible layout changes.
+      */
+-    static constexpr u32 kVersion = 17;
++    static constexpr u32 kVersion = 18;
+ 
+     // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
+     enum class DepthStencilMode : u32 {
+@@ -1193,9 +1193,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+    * @param conversion_bits The fetch constant's GetTextureConversionBits.
+    * @param result_components The components of result to replace.
+    */
+-  void ConvertTextureFixedPoint(spv::Id conversion_bits, spv::Id is_point_sampled,
+-                                bool point_sampling_possible, u32 result_components,
+-                                spv::Id (&result)[4]);
++  void ConvertTextureFixedPoint(u32 fetch_constant_word_0_index, spv::Id conversion_bits,
++                                spv::Id is_point_sampled, bool point_sampling_possible,
++                                u32 result_components, spv::Id (&result)[4]);
+ 
+   spv::Id LoadMSAASamplesFromFlags();
+   /** Reports whether the modification has no depth and stencil test. */
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp b/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
+index 35c0727..580019c 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
+@@ -2204,7 +2204,7 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
+           }
+         }
+ 
+-        ConvertTextureFixedPoint(conversion_bits, is_point_sampled,
++        ConvertTextureFixedPoint(fetch_constant_word_0_index, conversion_bits, is_point_sampled,
+                                  instr.IsPointSamplingPossible(use_computed_lod),
+                                  used_result_nonzero_components, result);
+ 
+@@ -2816,7 +2816,8 @@ spv::Id SPIRVShaderTranslator::ConvertTextureGamma(spv::Id value, spv::Id is_poi
+                                             builder_->makeFloatConstant(255.0f));
+ }
+ 
+-void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
++void SPIRVShaderTranslator::ConvertTextureFixedPoint(u32 fetch_constant_word_0_index,
++                                                     spv::Id conversion_bits,
+                                                      spv::Id is_point_sampled,
+                                                      bool point_sampling_possible,
+                                                      u32 result_components, spv::Id (&result)[4]) {
+@@ -3097,6 +3098,48 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
+     SPIRVBuilder::IfBuilder if_fraction(has_bits(kTextureConversionFractionBit),
+                                         spv::SelectionControlMask::DontFlatten, *builder_);
+     spv::Id fraction = clamp_fraction(unconverted);
++    // AO2DC: Xenos returns 8-bit normalized texels with the low 8 mantissa bits zero
++    // (e.g. 51/255 fetches as 0x3E4CCC00 instead of 0x3E4CCCCD). Army of Two: The Devil's
++    // Cartel compares its 80x44 particle tile mask against constants baked for that precision,
++    // so skipping this in texture_fetch=fast mode produces blocky staircase smoke/explosion tiles.
++    // Masking formats k_8, k_8_8_8_8, k_8_A, k_8_B, k_8_8, k_8_8_8_8_A (bitmask 0x4744) fixes
++    // particles with minimal ALU cost compared to full texture_fetch=exact.
++    {
++      id_vector_temp_.clear();
++      id_vector_temp_.push_back(const_int_0_);
++      id_vector_temp_.push_back(
++          builder_->makeIntConstant(static_cast<int>((fetch_constant_word_0_index + 1) >> 2)));
++      id_vector_temp_.push_back(
++          builder_->makeIntConstant(static_cast<int>((fetch_constant_word_0_index + 1) & 3)));
++      spv::Id fetch_constant_word_1 = builder_->createLoad(
++          builder_->CreateAccessChain(spv::StorageClass::Uniform, uniform_fetch_constants_,
++                                      id_vector_temp_),
++          spv::NoPrecision);
++      spv::Id fetch_format = builder_->createTriOp(
++          spv::Op::OpBitFieldUExtract, type_uint, fetch_constant_word_1, const_uint_0_,
++          builder_->makeUintConstant(6));
++      spv::Id is_8bit = builder_->createBinOp(
++          spv::Op::OpLogicalAnd, type_bool,
++          builder_->createBinOp(spv::Op::OpULessThan, type_bool, fetch_format,
++                                builder_->makeUintConstant(32)),
++          builder_->createBinOp(
++              spv::Op::OpINotEqual, type_bool,
++              builder_->createBinOp(
++                  spv::Op::OpBitwiseAnd, type_uint,
++                  builder_->createBinOp(spv::Op::OpShiftRightLogical, type_uint,
++                                        builder_->makeUintConstant(0x4744u), fetch_format),
++                  builder_->makeUintConstant(1)),
++              const_uint_0_));
++      spv::Id precision_mask = builder_->smearScalar(
++          spv::NoPrecision,
++          builder_->createTriOp(spv::Op::OpSelect, type_uint, is_8bit,
++                                builder_->makeUintConstant(0xFFFFFF00u),
++                                builder_->makeUintConstant(0xFFFFFFFFu)),
++          type_uint4);
++      fraction = bitcast_float(builder_->createBinOp(
++          spv::Op::OpBitwiseAnd, type_uint4,
++          builder_->createUnaryOp(spv::Op::OpBitcast, type_uint4, fraction), precision_mask));
++    }
+     if_fraction.MakeBeginElse();
+     SPIRVBuilder::IfBuilder if_fixed(has_bits(kTextureConversionPointSampledBit - 1),
+                                      spv::SelectionControlMask::DontFlatten, *builder_);
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 6a1a6dc..8c42b7c 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -359,25 +359,27 @@ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuff
+   if (!is_end) {
+     if (active_occlusion_query_.valid &&
+         active_occlusion_query_.sample_count_address != sample_count_addr) {
+-      DisableHostOcclusionQueries();
+-      return write_fallback_result();
++      // AO2DC: close any prior open query cleanly instead of disabling host queries (and
++      // avoiding AwaitAllQueueOperationsCompletion stalls).
++      EndGuestOcclusionQuery(active_occlusion_query_.sample_count_address);
+     }
+     if (!BeginGuestOcclusionQuery(sample_count_addr)) {
+       return write_fallback_result();
+     }
++    // AO2DC: the guest begins a query in one sample-count block and ends it in the next
++    // (+0x20), so zero the begin block while the end block receives the host sample count.
++    std::memset(sample_counts, 0, sizeof(xenos::DepthSampleCounts));
+     return true;
+   }
+ 
+-  if (!active_occlusion_query_.valid ||
+-      active_occlusion_query_.sample_count_address != sample_count_addr) {
+-    if (!active_occlusion_query_.valid && split_occlusion_query_address_ == sample_count_addr) {
++  if (!active_occlusion_query_.valid) {
++    if (split_occlusion_query_address_ != UINT32_MAX) {
+       split_occlusion_query_address_ = UINT32_MAX;
+       if (!GetXenosSettings().ao2dc_async_occlusion_queries.Get()) {
+         ResolvePendingOcclusionQueries(true);
+       }
+       return true;
+     }
+-    DisableHostOcclusionQueries();
+     return write_fallback_result();
+   }
+ 
+@@ -1871,6 +1873,9 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+   vertex_buffers_in_sync_[0] = 0;
+   vertex_buffers_in_sync_[1] = 0;
+ 
++  PollGuestMemoryWrites();
++  DrainDeferredGuestWrites(false);
++
+   if (!graphics_system_)
+     return;
+   gpu::Presenter* presenter = graphics_system_->GetHostPresenter();
+@@ -3139,15 +3144,39 @@ void VulkanCommandProcessor::OnPrimaryBufferEnd() {
+     ResolvePendingOcclusionQueries(false);
+     ApplyCompletedMemexportReadbacks();
+   }
++  DrainDeferredGuestWrites(false);
+ }
+ 
+ void VulkanCommandProcessor::OnFencePacket() {
++  // Non-blocking poll: CommandProcessor::WriteGuestFenceValue queues fence dwords behind any
++  // in-flight memexport readbacks so Frostbite 2 fences never stall the GPU pipeline mid-frame.
++  if (!pending_occlusion_queries_.empty() || !pending_memexport_readbacks_.empty()) {
++    CheckSubmissionFenceAndDeviceLoss(0);
++    ResolvePendingOcclusionQueries(false);
++    ApplyCompletedMemexportReadbacks();
++  }
++  DrainDeferredGuestWrites(false);
++}
++
++bool VulkanCommandProcessor::HasPendingGpuGuestWrites() const {
++  return !pending_memexport_readbacks_.empty();
++}
++
++bool VulkanCommandProcessor::PollGuestMemoryWrites() {
++  if (!pending_occlusion_queries_.empty() || !pending_memexport_readbacks_.empty()) {
++    CheckSubmissionFenceAndDeviceLoss(0);
++    ResolvePendingOcclusionQueries(false);
++    ApplyCompletedMemexportReadbacks();
++  }
++  return pending_memexport_readbacks_.empty();
++}
++
++void VulkanCommandProcessor::FlushGuestMemoryWrites() {
+   if (!pending_memexport_readbacks_.empty()) {
+     FlushPendingMemexportReadbacks(0, 0, true);
+   }
+   if (!pending_occlusion_queries_.empty()) {
+-    CheckSubmissionFenceAndDeviceLoss(0);
+-    ResolvePendingOcclusionQueries(false);
++    ResolvePendingOcclusionQueries(true);
+   }
+ }
+ 
+@@ -3826,7 +3855,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+       memexport_before_slot = {};
+       pending_memexport_readbacks_.push_back(std::move(pending));
+       if (!GetXenosSettings().readback_memexport_fast.Get() ||
+-          pending_memexport_readbacks_.size() >= 16) {
++          pending_memexport_readbacks_.size() >= 32) {
+         FlushPendingMemexportReadbacks(0, 0, true);
+       }
+     } else {
+@@ -4538,7 +4567,18 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+   };
+ 
+   bool is_scaled = texture_cache_->IsDrawResolutionScaled();
+-  u64 resolve_key = BuildReadbackResolveKey(written_address, written_length);
++  // AO2DC: key repeated resolves to the same scratch buffer within a frame by their occurrence
++  // index (in unused top bits 61..63) so back-to-back resolves read the matching previous-frame
++  // slot (kPreviousSlot) instead of hitting kWrittenSlot -> AwaitAllQueueOperationsCompletion().
++  u64 base_resolve_key = BuildReadbackResolveKey(written_address, written_length);
++  thread_local u64 ao2dc_occ_frame = UINT64_MAX;
++  thread_local std::unordered_map<u64, u32> ao2dc_occ_counts;
++  if (ao2dc_occ_frame != frame_current_) {
++    ao2dc_occ_counts.clear();
++    ao2dc_occ_frame = frame_current_;
++  }
++  const u32 ao2dc_occ = std::min<u32>(ao2dc_occ_counts[base_resolve_key]++, 7u);
++  u64 resolve_key = base_resolve_key | (static_cast<u64>(ao2dc_occ) << 61);
+   ReadbackBuffer& readback = readback_buffers_[resolve_key];
+   readback.last_used_frame = frame_current_;
+   u32 write_index = readback.current_index;
+@@ -5258,6 +5298,13 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+   submission_completed_ += fences_awaited;
+   ResolvePendingOcclusionQueries(false);
+   ApplyCompletedMemexportReadbacks();
++  if (pending_memexport_readbacks_.empty() && !deferred_guest_writes_.empty()) {
++    while (!deferred_guest_writes_.empty()) {
++      const DeferredGuestWrite write = deferred_guest_writes_.front();
++      deferred_guest_writes_.pop_front();
++      StorePacketDword(write.address, write.value);
++    }
++  }
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   if (gpu_timing_) {
+     CollectGPUTimestamps(submission_completed_ - fences_awaited, submission_completed_);
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index ad1f121..27cd69b 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -292,6 +292,9 @@ class VulkanCommandProcessor : public CommandProcessor {
+   void OnPacketMemoryWrite(u32 address, u32 length) override;
+   void OnFetchCacheInvalidate() override;
+   void OnFencePacket() override;
++  bool HasPendingGpuGuestWrites() const override;
++  bool PollGuestMemoryWrites() override;
++  void FlushGuestMemoryWrites() override;
+   void SyncCoherency() override;
+   void PrepareForWait(bool is_memory, u32 address, u32 attempt) override;
+ 
