@@ -84,15 +84,16 @@ class Ao2dcApp final : public rex::app::TitleApp {
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.readback_resolve_formats", "38"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.readback_resolve_small_bytes", "16384"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.store_shaders", "true"));
-    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.async_shader_compilation", "false"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.async_shader_compilation", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.direct_host_resolve", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.readback_memexport_fast", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.execute_unclipped_draw_vs_on_cpu", "true"));
-    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.texture_fetch", "exact"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.texture_fetch", "fast"));
 
 #if REX_PLATFORM_ANDROID
     REX_TRY_VOID(GetGraphics().GetSettings().driver.SetText(rex::SettingLayer::kTitle, "vulkan"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.xenos.readback_resolve", "fast"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.log_debug_messages", "false"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.async_skip_incomplete_frames", "false"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.dynamic_rendering", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.sparse_shared_memory", "false"));

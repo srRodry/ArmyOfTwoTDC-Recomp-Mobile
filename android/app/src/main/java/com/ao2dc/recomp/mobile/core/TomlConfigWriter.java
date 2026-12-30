@@ -81,11 +81,12 @@ public final class TomlConfigWriter {
         sb.append("direct_host_resolve = true\n");
         sb.append("execute_unclipped_draw_vs_on_cpu = true\n");
         sb.append("vertex_math = \"fast\"\n");
-        sb.append("texture_fetch = \"exact\"\n");
+        sb.append("texture_fetch = \"fast\"\n");
         sb.append("force_convert_quad_lists_to_triangle_lists = ").append(vsExpand).append('\n');
         sb.append('\n');
 
         sb.append("[gpu.vulkan]\n");
+        sb.append("log_debug_messages = false\n");
         sb.append("async_skip_incomplete_frames = false\n");
         sb.append("sparse_shared_memory = false\n");
         sb.append("require_vertex_pipeline_stores_and_atomics = false\n");

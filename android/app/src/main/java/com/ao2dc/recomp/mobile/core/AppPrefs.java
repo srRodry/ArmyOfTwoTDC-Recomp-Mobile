@@ -37,7 +37,7 @@ public final class AppPrefs {
         public boolean fillScreen = true;
         public boolean disableSsao = true;
         public boolean asyncOcclusion = true;
-        public boolean asyncShaders = false;
+        public boolean asyncShaders = true;
         public boolean bigCoreAdpf = true;
         public boolean showPerfHud = true;
         public boolean lowLatencyAudio = true;
@@ -68,7 +68,7 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
-    private static final int PREFS_SCHEMA_VERSION = 2;
+    private static final int PREFS_SCHEMA_VERSION = 3;
 
     private final SharedPreferences sp;
 
@@ -89,15 +89,15 @@ public final class AppPrefs {
         s.asyncOcclusion = sp.getBoolean("asyncOcclusion", true);
         int schemaVersion = sp.getInt("prefs_schema_version", 1);
         if (schemaVersion < PREFS_SCHEMA_VERSION) {
-            // v2.1 migration: disable async shader draw-skipping once so upgrading users
-            // from v2.0 do not keep loading-screen draw skips enabled by default.
-            s.asyncShaders = false;
+            // v2.2 migration: enable multi-threaded async shader compilation (with
+            // async_skip_incomplete_frames = false and sync memexport) to eliminate stutters.
+            s.asyncShaders = true;
             sp.edit()
-                    .putBoolean("asyncShaders", false)
+                    .putBoolean("asyncShaders", true)
                     .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
                     .apply();
         } else {
-            s.asyncShaders = sp.getBoolean("asyncShaders", false);
+            s.asyncShaders = sp.getBoolean("asyncShaders", true);
         }
         s.bigCoreAdpf = sp.getBoolean("bigCoreAdpf", true);
         s.showPerfHud = sp.getBoolean("showPerfHud", true);
@@ -169,7 +169,7 @@ public final class AppPrefs {
         s.preset = presetId;
         s.disableSsao = true;
         s.asyncOcclusion = true;
-        s.asyncShaders = false;
+        s.asyncShaders = true;
         s.bigCoreAdpf = true;
 
         boolean highEnd = gpu != null && (gpu.tier == GpuProfiler.PerformanceTier.FLAGSHIP);

@@ -45,10 +45,11 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("ao2dc_async_occlusion_queries = true"));
         assertTrue(toml.contains("readback_resolve_formats = \"38\""));
         assertTrue(toml.contains("readback_resolve_small_bytes = 16384"));
-        assertTrue(toml.contains("async_shader_compilation = false"));
-        assertTrue(toml.contains("texture_fetch = \"exact\""));
+        assertTrue(toml.contains("async_shader_compilation = true"));
+        assertTrue(toml.contains("texture_fetch = \"fast\""));
         assertTrue(toml.contains("swap_post_effect = \"fxaa\""));
         assertTrue(toml.contains("[gpu.vulkan]"));
+        assertTrue(toml.contains("log_debug_messages = false"));
         assertTrue(toml.contains("async_skip_incomplete_frames = false"));
         assertTrue(toml.contains("sparse_shared_memory = false"));
         assertTrue(toml.contains("require_vertex_pipeline_stores_and_atomics = false"));
@@ -112,5 +113,24 @@ public final class TomlConfigWriterTest {
         Map<String, String> maliEnv = TomlConfigWriter.buildLaunchEnv(s, mali, storage, drv);
         assertNull(maliEnv.get("REX_VULKAN_DRIVER_DIR"));
         assertNull(maliEnv.get("TU_DEBUG"));
+    }
+
+    @Test
+    public void stagesCustomDriverToExecutableInternalDirectory() throws Exception {
+        java.io.File extDir = tmp.newFolder("ext_drv");
+        java.io.File so = new java.io.File(extDir, "libvulkan_freedreno.so");
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(so)) {
+            fos.write(new byte[] {0x7F, 'E', 'L', 'F', 2, 1, 1, 0});
+        }
+        DriverStore.InstalledDriver extDrv = new DriverStore.InstalledDriver(
+                "drv_123", "Turnip", "Mesa", "27.0",
+                "libvulkan_freedreno.so", extDir.getAbsolutePath(), "deadbeef");
+        java.io.File execRoot = tmp.newFolder("internal_exec_drivers");
+        DriverStore.InstalledDriver staged = DriverStore.stageForExecution(extDrv, execRoot);
+
+        assertNotEquals(extDir.getAbsolutePath(), staged.dirPath);
+        java.io.File stagedSo = new java.io.File(staged.dirPath, "libvulkan_freedreno.so");
+        assertTrue(stagedSo.isFile());
+        assertEquals(8L, stagedSo.length());
     }
 }

@@ -12,17 +12,20 @@ import java.io.File;
  */
 public final class AppStorage {
     private final File root;
+    private final File internalFilesRoot;
     private final File cacheRoot;
 
     public AppStorage(Context context) {
         File ext = context.getExternalFilesDir(null);
-        this.root = ext != null ? ext : context.getFilesDir();
+        this.internalFilesRoot = context.getFilesDir();
+        this.root = ext != null ? ext : this.internalFilesRoot;
         this.cacheRoot = context.getCacheDir();
         ensureDirs();
     }
 
     public AppStorage(File root, File cacheRoot) {
         this.root = root;
+        this.internalFilesRoot = cacheRoot;
         this.cacheRoot = cacheRoot;
         ensureDirs();
     }
@@ -35,6 +38,7 @@ public final class AppStorage {
         mkdirs(getUserDir());
         mkdirs(getBackupsDir());
         mkdirs(getDriversDir());
+        mkdirs(getExecutableDriversDir());
         mkdirs(getLogsDir());
         mkdirs(getConfigDir());
         mkdirs(getVulkanCacheDir());
@@ -54,6 +58,8 @@ public final class AppStorage {
     public File getUserDir() { return new File(root, "user"); }
     public File getBackupsDir() { return new File(root, "backups"); }
     public File getDriversDir() { return new File(root, "drivers"); }
+    /** App-private internal ext4 directory for AdrenoTools dlopen (external storage is noexec). */
+    public File getExecutableDriversDir() { return new File(internalFilesRoot, "adrenotools_drivers"); }
     public File getLogsDir() { return new File(root, "logs"); }
     public File getConfigDir() { return new File(root, "config"); }
     public File getVulkanCacheDir() { return new File(cacheRoot, "vulkan_cache"); }

@@ -130,6 +130,13 @@ public final class Ao2dcGameActivity extends ReXActivity {
             TomlConfigWriter.writeToFile(storage.getConfigTomlFile(), toml);
 
             DriverStore.InstalledDriver drv = new DriverStore(storage).findById(settings.customDriverId);
+            if (drv != null && AppPrefs.DRIVER_CUSTOM.equals(settings.driverMode)) {
+                try {
+                    drv = DriverStore.stageForExecution(drv, storage.getExecutableDriversDir());
+                } catch (Throwable stageErr) {
+                    Log.w(TAG, "Failed staging custom driver to internal storage: " + stageErr.getMessage());
+                }
+            }
             Map<String, String> env = TomlConfigWriter.buildLaunchEnv(settings, gpuProfile, storage, drv);
             String nativeDir = getApplicationInfo().nativeLibraryDir;
             if (nativeDir != null && !nativeDir.isEmpty()) {
@@ -158,7 +165,7 @@ public final class Ao2dcGameActivity extends ReXActivity {
         touchControlsView.applySettings(settings);
         touchControlsView.setLayoutMap(layoutStore.loadLayout(settings.touchPreset));
         touchControlsView.setPreviewTelemetry(previewMode);
-        host.addView(touchControlsView, new FrameLayout.LayoutParams(
+        host.addView(touchControlsView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 2. Preview banner when running APK shell without libao2dc.so
@@ -169,26 +176,46 @@ public final class Ao2dcGameActivity extends ReXActivity {
             banner.setTextColor(0xFFFFC457);
             banner.setBackgroundColor(0xBB10141B);
             banner.setPadding(22, 8, 22, 8);
-            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            blp.topMargin = 10;
-            host.addView(banner, blp);
+            if (host instanceof android.widget.RelativeLayout) {
+                android.widget.RelativeLayout.LayoutParams blp =
+                        new android.widget.RelativeLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP);
+                blp.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
+                blp.topMargin = 10;
+                host.addView(banner, blp);
+            } else {
+                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                blp.topMargin = 10;
+                host.addView(banner, blp);
+            }
         }
 
-        // 3. Performance Telemetry HUD (top-right)
+        // 3. Performance Telemetry HUD (top-right — use RelativeLayout rules when hosted by SDLActivity)
         perfHudView = new PerfHudView(this);
         perfHudView.configure(settings.targetFps, gpuProfile.badgeText);
         perfHudView.setVisibility(settings.showPerfHud ? View.VISIBLE : View.GONE);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.gravity = Gravity.TOP | Gravity.END;
-        plp.setMargins(0, 10, 10, 0);
-        host.addView(perfHudView, plp);
+        if (host instanceof android.widget.RelativeLayout) {
+            android.widget.RelativeLayout.LayoutParams plp =
+                    new android.widget.RelativeLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP);
+            plp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+            plp.setMargins(0, 10, 10, 0);
+            host.addView(perfHudView, plp);
+        } else {
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.gravity = Gravity.TOP | Gravity.END;
+            plp.setMargins(0, 10, 10, 0);
+            host.addView(perfHudView, plp);
+        }
 
         // 4. Slide-over Tactical Quick Menu (top-left)
         drawerView = new TacticalDrawerView(this);
-        host.addView(drawerView, new FrameLayout.LayoutParams(
+        host.addView(drawerView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 5. Gyroscope Aim & Physical Gamepad auto-hide

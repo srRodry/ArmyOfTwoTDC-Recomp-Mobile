@@ -78,9 +78,17 @@ public final class CrashLogManager {
 
         File latestLog = findLatestNativeLog(storage);
         if (latestLog != null && latestLog.isFile() && latestLog.length() > 0) {
-            sb.append("\n--- Recent Native Log (").append(latestLog.getName()).append(") ---\n");
+            sb.append("\n--- Native Log (").append(latestLog.getName()).append(", ")
+                    .append(latestLog.length()).append(" bytes) ---\n");
             try {
-                sb.append(readTailText(latestLog, 24576));
+                if (latestLog.length() <= 24576L) {
+                    sb.append(readSmallText(latestLog, 24576));
+                } else {
+                    sb.append("[Startup / Driver Init]\n");
+                    sb.append(readSmallText(latestLog, 8192));
+                    sb.append("\n[...middle truncated...]\n[Recent Activity]\n");
+                    sb.append(readTailText(latestLog, 16384));
+                }
             } catch (IOException e) {
                 sb.append("Error reading native log: ").append(e.getMessage()).append('\n');
             }

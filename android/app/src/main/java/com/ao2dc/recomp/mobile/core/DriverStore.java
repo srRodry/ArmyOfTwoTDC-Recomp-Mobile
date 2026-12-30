@@ -206,6 +206,63 @@ public final class DriverStore {
         }
     }
 
+    /**
+     * Stages an installed driver's .so files into app-private internal storage (ext4) so
+     * AdrenoTools' android_dlopen_ext can map and execute them (external storage is mounted noexec).
+     */
+    public static InstalledDriver stageForExecution(InstalledDriver drv, File execDriversRoot)
+            throws IOException {
+        if (drv == null || execDriversRoot == null) {
+            return drv;
+        }
+        File srcDir = new File(drv.dirPath);
+        if (!srcDir.isDirectory()) {
+            return drv;
+        }
+        File dstDir = new File(execDriversRoot, drv.id);
+        if (!dstDir.exists() && !dstDir.mkdirs() && !dstDir.isDirectory()) {
+            throw new IOException("Could not create executable driver dir: " + dstDir);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        dstDir.setReadable(true, false);
+        //noinspection ResultOfMethodCallIgnored
+        dstDir.setExecutable(true, false);
+
+        File[] files = srcDir.listFiles();
+        if (files != null) {
+            byte[] buf = new byte[32768];
+            for (File src : files) {
+                if (!src.isFile() || !src.getName().endsWith(".so")) continue;
+                File dst = new File(dstDir, src.getName());
+                if (!dst.isFile() || dst.length() != src.length()
+                        || dst.lastModified() < src.lastModified()) {
+                    File tmp = new File(dstDir, src.getName() + ".tmp");
+                    try (InputStream in = new FileInputStream(src);
+                         FileOutputStream out = new FileOutputStream(tmp)) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    if (dst.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        dst.delete();
+                    }
+                    if (!tmp.renameTo(dst)) {
+                        throw new IOException("Failed staging driver library: " + dst);
+                    }
+                }
+                //noinspection ResultOfMethodCallIgnored
+                dst.setReadable(true, false);
+                //noinspection ResultOfMethodCallIgnored
+                dst.setExecutable(true, false);
+            }
+        }
+        return new InstalledDriver(
+                drv.id, drv.name, drv.author, drv.version,
+                drv.libraryName, dstDir.getAbsolutePath(), drv.sha256);
+    }
+
     /** Verifies ELF64 little-endian AArch64 (e_machine == 0xB7 == 183). */
     public static boolean isValidArm64Elf(File file) {
         byte[] hdr = new byte[20];
