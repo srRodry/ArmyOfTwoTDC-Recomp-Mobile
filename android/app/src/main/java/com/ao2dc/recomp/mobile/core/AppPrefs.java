@@ -68,7 +68,7 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
-    private static final int PREFS_SCHEMA_VERSION = 4;
+    private static final int PREFS_SCHEMA_VERSION = 5;
 
     private final SharedPreferences sp;
 
@@ -87,26 +87,30 @@ public final class AppPrefs {
         s.fillScreen = sp.getBoolean("fillScreen", true);
         s.disableSsao = sp.getBoolean("disableSsao", true);
         s.asyncOcclusion = sp.getBoolean("asyncOcclusion", true);
+        s.bigCoreAdpf = sp.getBoolean("bigCoreAdpf", true);
+        s.showPerfHud = sp.getBoolean("showPerfHud", true);
+        s.lowLatencyAudio = sp.getBoolean("lowLatencyAudio", true);
+        s.mountHdPack = sp.getBoolean("mountHdPack", true);
         int schemaVersion = sp.getInt("prefs_schema_version", 1);
         if (schemaVersion < PREFS_SCHEMA_VERSION) {
-            // v2.3 migration: keep async shaders on and cap catch-up steps on 30 FPS profiles
-            // so heavy combat scenes do not double-tick physics and overheat the SoC.
+            // v2.4 migration: keep async shaders on, ensure battery_30 drops heavy HD pack and
+            // caps catch-up steps to 1 so older installs get the real lightweight profile.
             s.asyncShaders = true;
-            if (s.targetFps <= 30 && s.catchUpSteps > 2) {
-                s.catchUpSteps = PRESET_BATTERY_30.equals(s.preset) ? 1 : 2;
+            if (PRESET_BATTERY_30.equals(s.preset)) {
+                s.catchUpSteps = 1;
+                s.mountHdPack = false;
+            } else if (s.targetFps <= 30 && s.catchUpSteps > 2) {
+                s.catchUpSteps = 2;
             }
             sp.edit()
                     .putBoolean("asyncShaders", true)
                     .putInt("catchUpSteps", s.catchUpSteps)
+                    .putBoolean("mountHdPack", s.mountHdPack)
                     .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
                     .apply();
         } else {
             s.asyncShaders = sp.getBoolean("asyncShaders", true);
         }
-        s.bigCoreAdpf = sp.getBoolean("bigCoreAdpf", true);
-        s.showPerfHud = sp.getBoolean("showPerfHud", true);
-        s.lowLatencyAudio = sp.getBoolean("lowLatencyAudio", true);
-        s.mountHdPack = sp.getBoolean("mountHdPack", true);
 
         s.driverMode = sp.getString("driverMode", DRIVER_SYSTEM);
         s.customDriverId = sp.getString("customDriverId", "");

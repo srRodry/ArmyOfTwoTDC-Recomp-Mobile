@@ -53,9 +53,9 @@ public final class TouchLayoutStore {
         put(map, ControlId.FIRE_RIGHT,     0.86f, 0.72f, 1.15f, true);
         put(map, ControlId.ADS_LT,         0.76f, 0.60f, 1.08f, true);
         put(map, ControlId.AUTO_ADS_FIRE,  0.87f, 0.52f, 0.88f, true);
-        put(map, ControlId.COVER_A,        0.74f, 0.83f, 1.08f, true);
-        put(map, ControlId.OVERKILL_RB,    0.63f, 0.83f, 1.12f, true);
-        put(map, ControlId.RELOAD_X,       0.84f, 0.90f, 0.88f, true);
+        put(map, ControlId.OVERKILL_RB,    0.58f, 0.84f, 1.12f, true);
+        put(map, ControlId.COVER_A,        0.68f, 0.84f, 1.08f, true);
+        put(map, ControlId.RELOAD_X,       0.77f, 0.85f, 0.88f, true);
         put(map, ControlId.WEAPON_Y,       0.94f, 0.85f, 0.86f, true);
         put(map, ControlId.GRENADE_LB,     0.65f, 0.64f, 0.88f, true);
         put(map, ControlId.MELEE_B,        0.95f, 0.64f, 0.86f, true);
