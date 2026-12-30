@@ -71,7 +71,7 @@ public final class TomlConfigWriter {
         sb.append("swap_post_effect = \"").append(aa).append("\"\n");
         sb.append("readback_resolve = \"fast\"\n");
         sb.append("readback_resolve_formats = \"38\"\n");
-        sb.append("readback_resolve_small_bytes = 4096\n");
+        sb.append("readback_resolve_small_bytes = 16384\n");
         sb.append("readback_memexport = true\n");
         sb.append("readback_memexport_fast = true\n");
         sb.append("ao2dc_disable_ssao = ").append(s.disableSsao).append('\n');
@@ -81,11 +81,12 @@ public final class TomlConfigWriter {
         sb.append("direct_host_resolve = true\n");
         sb.append("execute_unclipped_draw_vs_on_cpu = true\n");
         sb.append("vertex_math = \"fast\"\n");
-        sb.append("texture_fetch = \"fast\"\n");
+        sb.append("texture_fetch = \"exact\"\n");
         sb.append("force_convert_quad_lists_to_triangle_lists = ").append(vsExpand).append('\n');
         sb.append('\n');
 
         sb.append("[gpu.vulkan]\n");
+        sb.append("async_skip_incomplete_frames = false\n");
         sb.append("sparse_shared_memory = false\n");
         sb.append("require_vertex_pipeline_stores_and_atomics = false\n");
         sb.append("require_geometry_shader = false\n");

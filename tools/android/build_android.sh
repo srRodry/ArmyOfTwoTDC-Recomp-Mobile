@@ -50,6 +50,9 @@ mkdir -p "${JNILIBS_DIR}" "${LIBS_DIR}"
 echo "==> [3/4] Staging arm64-v8a shared libraries and SDL3.jar into Android project..."
 rm -f "${JNILIBS_DIR}"/*.so "${LIBS_DIR}"/SDL3.jar
 find "${BUILD_DIR}" -maxdepth 4 -name "*.so" -exec cp -v {} "${JNILIBS_DIR}/" \;
+if [[ -d "${REPO_ROOT}/thirdparty/rexglue-sdk/out/android-arm64" ]]; then
+    find "${REPO_ROOT}/thirdparty/rexglue-sdk/out/android-arm64" -maxdepth 2 -name "*.so" -exec cp -vf {} "${JNILIBS_DIR}/" \;
+fi
 
 STL_SO="$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name "libc++_shared.so" -path "*aarch64-linux-android*" | head -n 1 || true)"
 if [[ -n "${STL_SO}" && -f "${STL_SO}" ]]; then

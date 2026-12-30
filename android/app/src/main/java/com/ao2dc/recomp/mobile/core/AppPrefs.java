@@ -37,7 +37,7 @@ public final class AppPrefs {
         public boolean fillScreen = true;
         public boolean disableSsao = true;
         public boolean asyncOcclusion = true;
-        public boolean asyncShaders = true;
+        public boolean asyncShaders = false;
         public boolean bigCoreAdpf = true;
         public boolean showPerfHud = true;
         public boolean lowLatencyAudio = true;
@@ -68,6 +68,8 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
+    private static final int PREFS_SCHEMA_VERSION = 2;
+
     private final SharedPreferences sp;
 
     public AppPrefs(Context context) {
@@ -85,7 +87,18 @@ public final class AppPrefs {
         s.fillScreen = sp.getBoolean("fillScreen", true);
         s.disableSsao = sp.getBoolean("disableSsao", true);
         s.asyncOcclusion = sp.getBoolean("asyncOcclusion", true);
-        s.asyncShaders = sp.getBoolean("asyncShaders", true);
+        int schemaVersion = sp.getInt("prefs_schema_version", 1);
+        if (schemaVersion < PREFS_SCHEMA_VERSION) {
+            // v2.1 migration: disable async shader draw-skipping once so upgrading users
+            // from v2.0 do not keep loading-screen draw skips enabled by default.
+            s.asyncShaders = false;
+            sp.edit()
+                    .putBoolean("asyncShaders", false)
+                    .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
+                    .apply();
+        } else {
+            s.asyncShaders = sp.getBoolean("asyncShaders", false);
+        }
         s.bigCoreAdpf = sp.getBoolean("bigCoreAdpf", true);
         s.showPerfHud = sp.getBoolean("showPerfHud", true);
         s.lowLatencyAudio = sp.getBoolean("lowLatencyAudio", true);
@@ -116,6 +129,7 @@ public final class AppPrefs {
 
     public void save(SettingsSnapshot s) {
         sp.edit()
+                .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
                 .putString("preset", s.preset)
                 .putInt("resolutionHeight", s.resolutionHeight)
                 .putInt("targetFps", s.targetFps)
@@ -155,7 +169,7 @@ public final class AppPrefs {
         s.preset = presetId;
         s.disableSsao = true;
         s.asyncOcclusion = true;
-        s.asyncShaders = true;
+        s.asyncShaders = false;
         s.bigCoreAdpf = true;
 
         boolean highEnd = gpu != null && (gpu.tier == GpuProfiler.PerformanceTier.FLAGSHIP);

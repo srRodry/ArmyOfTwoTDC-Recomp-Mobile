@@ -75,7 +75,34 @@ public final class CrashLogManager {
             } catch (IOException ignored) {
             }
         }
+
+        File latestLog = findLatestNativeLog(storage);
+        if (latestLog != null && latestLog.isFile() && latestLog.length() > 0) {
+            sb.append("\n--- Recent Native Log (").append(latestLog.getName()).append(") ---\n");
+            try {
+                sb.append(readTailText(latestLog, 24576));
+            } catch (IOException e) {
+                sb.append("Error reading native log: ").append(e.getMessage()).append('\n');
+            }
+        }
         return sb.toString();
+    }
+
+    private static File findLatestNativeLog(AppStorage storage) {
+        File logsDir = storage.getLogsDir();
+        if (!logsDir.isDirectory()) return null;
+        File[] files = logsDir.listFiles();
+        if (files == null) return null;
+        File newest = null;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (!name.endsWith(".log")) continue;
+            if (newest == null || f.lastModified() > newest.lastModified()) {
+                newest = f;
+            }
+        }
+        return newest;
     }
 
     private static String readSmallText(File file, int maxBytes) throws IOException {
@@ -91,5 +118,32 @@ public final class CrashLogManager {
             }
         }
         return baos.toString(StandardCharsets.UTF_8.name());
+    }
+
+    private static String readTailText(File file, int maxBytes) throws IOException {
+        long len = file.length();
+        long skip = Math.max(0L, len - maxBytes);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (InputStream in = new FileInputStream(file)) {
+            long skipped = 0L;
+            while (skipped < skip) {
+                long s = in.skip(skip - skipped);
+                if (s <= 0L) break;
+                skipped += s;
+            }
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                baos.write(buf, 0, n);
+            }
+        }
+        String text = baos.toString(StandardCharsets.UTF_8.name());
+        if (skip > 0L) {
+            int firstNewline = text.indexOf('\n');
+            if (firstNewline >= 0 && firstNewline + 1 < text.length()) {
+                text = "[...truncated...]\n" + text.substring(firstNewline + 1);
+            }
+        }
+        return text;
     }
 }

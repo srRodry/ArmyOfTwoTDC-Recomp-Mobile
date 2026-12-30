@@ -44,8 +44,12 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("ao2dc_disable_ssao = true"));
         assertTrue(toml.contains("ao2dc_async_occlusion_queries = true"));
         assertTrue(toml.contains("readback_resolve_formats = \"38\""));
+        assertTrue(toml.contains("readback_resolve_small_bytes = 16384"));
+        assertTrue(toml.contains("async_shader_compilation = false"));
+        assertTrue(toml.contains("texture_fetch = \"exact\""));
         assertTrue(toml.contains("swap_post_effect = \"fxaa\""));
         assertTrue(toml.contains("[gpu.vulkan]"));
+        assertTrue(toml.contains("async_skip_incomplete_frames = false"));
         assertTrue(toml.contains("sparse_shared_memory = false"));
         assertTrue(toml.contains("require_vertex_pipeline_stores_and_atomics = false"));
         assertTrue(toml.contains("require_geometry_shader = false"));

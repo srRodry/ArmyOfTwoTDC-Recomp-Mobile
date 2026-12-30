@@ -15,8 +15,8 @@ android {
         applicationId 'com.ao2dc.recomp.mobile'
         minSdk 29
         targetSdk 35
-        versionCode 20001
-        versionName '2.0.0-mobile'
+        versionCode 20100
+        versionName '2.1.0-mobile'
 
         ndk {
             abiFilters 'arm64-v8a'
