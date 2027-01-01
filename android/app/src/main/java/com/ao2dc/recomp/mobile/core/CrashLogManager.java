@@ -4,11 +4,13 @@ import android.os.Build;
 
 import com.ao2dc.recomp.mobile.BuildConfig;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -88,8 +90,13 @@ public final class CrashLogManager {
                 } else {
                     sb.append("[Startup / Driver Init]\n");
                     sb.append(readSmallText(latestLog, 8192));
+                    String keyLines = extractKeyTelemetryLines(latestLog, 4096);
+                    if (!keyLines.isEmpty()) {
+                        sb.append("\n[Key Telemetry]\n");
+                        sb.append(keyLines);
+                    }
                     sb.append("\n[...middle truncated...]\n[Recent Activity]\n");
-                    sb.append(readTailText(latestLog, 16384));
+                    sb.append(readTailText(latestLog, 12288));
                 }
             } catch (IOException e) {
                 sb.append("Error reading native log: ").append(e.getMessage()).append('\n');
@@ -155,5 +162,28 @@ public final class CrashLogManager {
             }
         }
         return text;
+    }
+
+    private static String extractKeyTelemetryLines(File file, int maxBytes) throws IOException {
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("AO2DC:") || line.contains("AO2DC Perf")
+                        || line.contains("ZeroFG") || line.contains("RequestSwapTexture failed")
+                        || line.contains("XELOG_GPU PRESENT:")
+                        || line.contains("VulkanPresenter: Created")
+                        || line.contains("Failed to create a Vulkan")
+                        || line.contains("VulkanPipelineCache:")) {
+                    if (out.length() + line.length() + 1 > maxBytes) {
+                        out.append("[...telemetry capped...]\n");
+                        break;
+                    }
+                    out.append(line).append('\n');
+                }
+            }
+        }
+        return out.toString();
     }
 }
