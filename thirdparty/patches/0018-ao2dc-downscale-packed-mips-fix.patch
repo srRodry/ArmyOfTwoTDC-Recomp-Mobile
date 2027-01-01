@@ -1,0 +1,13 @@
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 83da195..e62e8a5 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -941,7 +941,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+                                scaled_resolve_guest_layout.mips_total_extent_bytes))) {
+       key.scaled_resolve = 1;
+     }
+-  } else if (IsDrawResolutionDownscaled() && key.tiled && !key.mip_max_level && !key.packed_mips &&
++  } else if (IsDrawResolutionDownscaled() && key.tiled && !key.mip_max_level &&
+              key.dimension == xenos::DataDimension::k2DOrStacked &&
+              IsDownscaledResolveSupportedForFormat(key)) {
+     xenos::GuestTextureLayout downscaled_guest_layout = key.GetGuestLayout();
