@@ -1,0 +1,122 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 4110928..aa0790e 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -1234,9 +1234,6 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
+ bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader,
+                                                     [[maybe_unused]] u32 packet, u32 count) {
+   u32 write_addr = reader->ReadAndSwap<u32>();
+-  if (count > 1) {
+-    OnFencePacket();
+-  }
+   for (u32 i = 0; i < count - 1; i++) {
+     u32 write_data = reader->ReadAndSwap<u32>();
+     StorePacketDword(write_addr, write_data);
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_device.cpp b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+index 3e1255f..0ba0c08 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+@@ -503,6 +503,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+     rex::string::CopyTruncating(device->properties_.driverInfo,
+                                 properties_1_2_khr_driver_properties.driverInfo,
+                                 sizeof(device->properties_.driverInfo));
++    REXUI_INFO("Vulkan active GPU: {} | driver: {} ({})", device->properties_.deviceName,
++               device->properties_.driverName, device->properties_.driverInfo);
+     REXUI_DEBUG("* driverName: {}", properties_1_2_khr_driver_properties.driverName);
+     if (properties_1_2_khr_driver_properties.driverInfo[0]) {
+       REXUI_DEBUG("* driverInfo: {}", properties_1_2_khr_driver_properties.driverInfo);
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+index 59f9893..4ea077e 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+@@ -27,6 +27,7 @@
+ #include "vulkan_moltenvk.h"
+ #elif REX_PLATFORM_ANDROID
+ #include <cstdlib>
++#include <cstring>
+ #include <dlfcn.h>
+ #endif
+ 
+@@ -84,11 +85,33 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+                                    const char*, void*);
+     auto* open_fn =
+         reinterpret_cast<AdrenoOpenFn>(dlsym(RTLD_DEFAULT, "adrenotools_open_libvulkan"));
+-    void* adreno_lib = nullptr;
+     if (!open_fn) {
+-      adreno_lib = dlopen("libadrenotools.so", RTLD_NOW | RTLD_GLOBAL);
+-      if (adreno_lib) {
+-        open_fn = reinterpret_cast<AdrenoOpenFn>(dlsym(adreno_lib, "adrenotools_open_libvulkan"));
++      // On Android, SDLActivity loads libao2dc.so with RTLD_LOCAL, so RTLD_DEFAULT cannot see
++      // libadrenotools symbols linked into the main library unless probed with RTLD_NOLOAD.
++      std::vector<std::string> host_candidates;
++      host_candidates.emplace_back("libao2dc.so");
++      if (native_lib_dir && native_lib_dir[0] != '\0') {
++        std::string full_path(native_lib_dir);
++        if (full_path.back() != '/') {
++          full_path.push_back('/');
++        }
++        full_path += "libao2dc.so";
++        host_candidates.push_back(std::move(full_path));
++      }
++      host_candidates.emplace_back("libadrenotools.so");
++      for (const std::string& candidate : host_candidates) {
++        void* candidate_handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_NOLOAD);
++        if (!candidate_handle && candidate == "libadrenotools.so") {
++          candidate_handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_GLOBAL);
++        }
++        if (candidate_handle) {
++          open_fn = reinterpret_cast<AdrenoOpenFn>(
++              dlsym(candidate_handle, "adrenotools_open_libvulkan"));
++          if (open_fn) {
++            REXUI_INFO("Resolved adrenotools_open_libvulkan from {}", candidate);
++            break;
++          }
++        }
+       }
+     }
+     if (open_fn) {
+@@ -101,11 +124,14 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+       if (handle) {
+         vulkan_instance->custom_vulkan_handle_ = handle;
+         loader_loaded = true;
+-        REXUI_INFO("Loaded custom Android Vulkan driver via AdrenoTools: {}{}", custom_dir,
+-                   custom_name);
++        REXUI_INFO("Loaded custom Android Vulkan driver via AdrenoTools: {}{} (hookDir={})",
++                   custom_dir, custom_name, native_lib_dir ? native_lib_dir : "<null>");
+       } else {
+-        REXUI_WARN("AdrenoTools failed to load custom driver {}{}; falling back to system Vulkan",
+-                   custom_dir, custom_name);
++        const char* dl_err = dlerror();
++        REXUI_WARN("AdrenoTools failed to load custom driver {}{} (hookDir={}, dlerror={}); "
++                   "falling back to system Vulkan",
++                   custom_dir, custom_name, native_lib_dir ? native_lib_dir : "<null>",
++                   dl_err ? dl_err : "none");
+       }
+     } else {
+       REXUI_WARN("REX_VULKAN_DRIVER_NAME set ({}) but libadrenotools is unavailable; falling back "
+@@ -191,8 +217,10 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+         "VK_KHR_get_physical_device_properties2",
+         &vulkan_instance->extensions_.ext_1_1_KHR_get_physical_device_properties2);
+   }
+-  requested_extensions.emplace("VK_EXT_debug_utils",
+-                               &vulkan_instance->extensions_.ext_EXT_debug_utils);
++  if (log_debug_messages || try_enable_validation || vulkan_instance->renderdoc_api_) {
++    requested_extensions.emplace("VK_EXT_debug_utils",
++                                 &vulkan_instance->extensions_.ext_EXT_debug_utils);
++  }
+   requested_extensions.emplace("VK_KHR_portability_enumeration",
+                                &vulkan_instance->extensions_.ext_KHR_portability_enumeration);
+   if (with_surface) {
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+index 56daeeb..a5a8cef 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -73,7 +73,7 @@ class VulkanSettings : public SettingOwner {
+               "Path to a persistent VkPipelineCache binary file (overridden by "
+               "REX_PIPELINE_CACHE_PATH)",
+               kInitOnly);
+-  REX_SETTING(bool, log_debug_messages, true, "Log Vulkan debug messages");
++  REX_SETTING(bool, log_debug_messages, !REX_PLATFORM_ANDROID, "Log Vulkan debug messages");
+   REX_SETTING(bool, render_pass_clear, true, "Clear render pass during presentation");
+   REX_SETTING(bool, allow_present_mode_immediate, true,
+               "Allow immediate present mode (may tear). Also used with gpu.vsync when mailbox is "

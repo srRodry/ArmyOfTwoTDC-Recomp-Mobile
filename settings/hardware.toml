@@ -1,52 +1,50 @@
-# Auto-generated cvar configuration
-log_file = "logs/ui2.log"
-window_width = 1280
-window_height = 720
-fullscreen = false
-video_mode_width = 1920
-video_mode_height = 1080
+# Army of Two: The Devil's Cartel — ReXGlue v0.16.1 Default Configuration
+# On Android, the tactical launcher writes a device-tuned ao2dc.toml per GPU (Adreno/Mali/Xclipse).
 
-# Output scaling: "bilinear" (default) or "fsr" (AMD FSR 1; needs a build with FidelityFX, which
-# build_from_dump.bat does by default). Restart after changing it.
-present_effect = "bilinear"
+[ao2dc]
+frame_rate = 30
+catch_up_steps = 8
+guard_stale_bind = true
+guard_emitter_buffer = true
+guard_customize_slot = true
+install_hd_pack = true
+mobile_profile = "balanced"
+mobile_big_core_affinity = true
 
-mnk_mode = true
-mnk_mouse = true
-keybind_a = "Space,Return"
-keybind_b = "Backspace,F"
-keybind_x = "R,E"
-keybind_y = "Q"
-keybind_left_trigger = "RMB"
-keybind_right_trigger = "LMB"
-keybind_left_shoulder = "G"
-keybind_right_shoulder = "V"
-keybind_lstick_press = "Shift"
-keybind_rstick_up = "Numpad8"
-keybind_rstick_down = "Numpad2"
-keybind_rstick_left = "Numpad4"
-keybind_rstick_right = "Numpad6"
-keybind_rstick_press = "MMB,C"
-keybind_dpad_up = "1,Up"
-keybind_dpad_down = "2,Down"
-keybind_dpad_left = "3,Left"
-keybind_dpad_right = "4,Right"
-keybind_back = "Tab"
-keybind_start = "Escape"
-gpu_plugin = "xenos"
-readback_resolve = "full"
-readback_memexport_fast = false
-execute_unclipped_draw_vs_on_cpu = true
+[gpu]
+driver = "vulkan"
+vsync = true
+resolution_scale_x = 1
+resolution_scale_y = 1
+anisotropic_override = 2
+
+[gpu.xenos]
+readback_resolve = "fast"
 readback_resolve_formats = "38"
-ao2dc_dump_frame_at = 0
-render_target_path_d3d12 = "rtv"
-
-# The game's screen-space ambient occlusion renders as flickering horizontal stripes under
-# emulation; true replaces it with "no occlusion" (see HANDOFF "ReXGlue port").
+readback_resolve_small_bytes = 4096
+readback_memexport = true
+readback_memexport_fast = true
 ao2dc_disable_ssao = true
+ao2dc_async_occlusion_queries = true
+store_shaders = true
+async_shader_compilation = true
+direct_host_resolve = true
+execute_unclipped_draw_vs_on_cpu = true
+swap_post_effect = "none"
+texture_fetch = "fast"
+vertex_math = "fast"
 
-# Audio frames buffered ahead of the device (4-64; 256 samples each). 8 underran during heavy
-# moments (grenades) and clicked; 16 is ~85 ms.
-audio_maxqframes = 16
+[gpu.vulkan]
+dynamic_rendering = true
+sparse_shared_memory = false
+require_geometry_shader = false
+require_fill_mode_non_solid = false
+require_vertex_pipeline_stores_and_atomics = false
+pipeline_creation_threads = -1
+allow_present_mode_mailbox = true
+allow_present_mode_fifo_relaxed = true
 
-# Frame rate: 0 (the original 30 FPS, default) or 60 (experimental; also in the F4 menu, Display tab).
-ao2dc_frame_rate = 0
+[hid]
+shared_pads = true
+left_stick_deadzone = 0.08
+right_stick_deadzone = 0.06

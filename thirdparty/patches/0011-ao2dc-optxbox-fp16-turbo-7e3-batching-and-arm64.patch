@@ -1,0 +1,963 @@
+diff --git a/src/apu/mix.cpp b/src/apu/mix.cpp
+index ddc3e33..478b7f6 100644
+--- a/src/apu/mix.cpp
++++ b/src/apu/mix.cpp
+@@ -3,6 +3,10 @@
+ #include <algorithm>
+ #include <cmath>
+ 
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__ARM_NEON)
++#include <arm_neon.h>
++#endif
++
+ namespace rex::apu {
+ 
+ void MixSurround(f32* output, const f32* planar, size_t count, const SurroundWeights& weights,
+@@ -32,7 +36,36 @@ void MixStereo(f32* output, const f32* planar, size_t count, const StereoWeights
+   const f32* bl = planar + 4 * count;
+   const f32* br = planar + 5 * count;
+   const f32 scale = weights.scale * gain;
+-  for (size_t n = 0; n < count; ++n) {
++  size_t n = 0;
++#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__ARM_NEON)
++  const float32x4_t v_center = vdupq_n_f32(weights.center);
++  const float32x4_t v_lfe = vdupq_n_f32(weights.lfe);
++  const float32x4_t v_surround = vdupq_n_f32(weights.surround);
++  const float32x4_t v_scale = vdupq_n_f32(scale);
++  const float32x4_t v_lo = vdupq_n_f32(-1.0f);
++  const float32x4_t v_hi = vdupq_n_f32(1.0f);
++  auto clamp_v = [&](float32x4_t v) {
++    v = vbslq_f32(vcltq_f32(v, v_lo), v_lo, v);
++    return vbslq_f32(vcltq_f32(v_hi, v), v_hi, v);
++  };
++  for (; n + 4 <= count; n += 4) {
++    const float32x4_t v_fl = vld1q_f32(fl + n);
++    const float32x4_t v_fr = vld1q_f32(fr + n);
++    const float32x4_t v_fc = vld1q_f32(fc + n);
++    const float32x4_t v_lf = vld1q_f32(lf + n);
++    const float32x4_t v_bl = vld1q_f32(bl + n);
++    const float32x4_t v_br = vld1q_f32(br + n);
++    const float32x4_t v_mid = vfmaq_f32(vmulq_f32(v_fc, v_center), v_lf, v_lfe);
++    const float32x4_t v_left =
++        clamp_v(vmulq_f32(vaddq_f32(vaddq_f32(v_fl, v_mid), vmulq_f32(v_bl, v_surround)), v_scale));
++    const float32x4_t v_right =
++        clamp_v(vmulq_f32(vaddq_f32(vaddq_f32(v_fr, v_mid), vmulq_f32(v_br, v_surround)), v_scale));
++    const float32x4x2_t zipped = vzipq_f32(v_left, v_right);
++    vst1q_f32(output + n * 2, zipped.val[0]);
++    vst1q_f32(output + (n + 2) * 2, zipped.val[1]);
++  }
++#endif
++  for (; n < count; ++n) {
+     const f32 mid = fc[n] * weights.center + lf[n] * weights.lfe;
+     const f32 left = (fl[n] + mid + bl[n] * weights.surround) * scale;
+     const f32 right = (fr[n] + mid + br[n] * weights.surround) * scale;
+diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+index b972bbc..e2191f6 100644
+--- a/src/apu/sdl3/sdl3_audio_driver.cpp
++++ b/src/apu/sdl3/sdl3_audio_driver.cpp
+@@ -39,6 +39,11 @@ Result<void> SDL3AudioDriver::Initialize(IDriverContext& context) {
+   Result<void> result = Ok();
+   const Result<void> ran = context.RunOnUIThread([&result] {
+     SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
++#if defined(__ANDROID__)
++    // OptXbox X360-0422: request 10 ms (480 frames @ 48 kHz) stereo AAudio callbacks on Android.
++    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
++    SDL_SetHint(SDL_HINT_AUDIO_CHANNELS, "2");
++#endif
+     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+       result = Err(ErrorCategory::kPlatform,
+                    std::format("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError()));
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+index f75a325..213d05b 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+@@ -26,6 +26,7 @@
+ #if REX_PLATFORM_MAC
+ #include "vulkan_moltenvk.h"
+ #elif REX_PLATFORM_ANDROID
++#include <chrono>
+ #include <cstdlib>
+ #include <cstring>
+ #include <dlfcn.h>
+@@ -687,6 +688,78 @@ VkBool32 VulkanInstance::DebugUtilsMessengerCallback(
+   return VK_FALSE;
+ }
+ 
++void VulkanInstance::RequestAndroidGpuTurbo(bool enabled) {
++#if REX_PLATFORM_ANDROID
++  using AdrenoSetTurboFn = void (*)(bool);
++  static bool resolved = false;
++  static AdrenoSetTurboFn set_turbo_fn = nullptr;
++  static bool turbo_on = false;
++  static u64 last_call_ms = 0;
++  static u64 last_request_ms = 0;
++
++  if (!resolved) {
++    resolved = true;
++    set_turbo_fn = reinterpret_cast<AdrenoSetTurboFn>(dlsym(RTLD_DEFAULT, "adrenotools_set_turbo"));
++    if (!set_turbo_fn) {
++      const char* native_lib_dir = std::getenv("REX_NATIVE_LIB_DIR");
++      std::vector<std::string> candidates;
++      candidates.emplace_back("libao2dc.so");
++      if (native_lib_dir && native_lib_dir[0] != '\0') {
++        std::string full_path(native_lib_dir);
++        if (full_path.back() != '/') {
++          full_path.push_back('/');
++        }
++        full_path += "libao2dc.so";
++        candidates.push_back(std::move(full_path));
++      }
++      candidates.emplace_back("libadrenotools.so");
++      for (const std::string& candidate : candidates) {
++        void* handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_NOLOAD);
++        if (handle) {
++          set_turbo_fn =
++              reinterpret_cast<AdrenoSetTurboFn>(dlsym(handle, "adrenotools_set_turbo"));
++          if (set_turbo_fn) {
++            break;
++          }
++        }
++      }
++    }
++  }
++  if (!set_turbo_fn) {
++    return;
++  }
++
++  const u64 now_ms = static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                          std::chrono::steady_clock::now().time_since_epoch())
++                                          .count());
++  const bool after_pause = last_call_ms != 0 && now_ms - last_call_ms > 1000;
++  last_call_ms = now_ms;
++
++  if (!enabled) {
++    if (turbo_on) {
++      turbo_on = false;
++      set_turbo_fn(false);
++      REXUI_INFO("GPU clocks: AdrenoTools KGSL turbo released back to kernel governor");
++    }
++    return;
++  }
++
++  // Re-assert KGSL turbo after any >1s focus loss/pause and every 5 seconds (OptXbox 0155).
++  if (turbo_on && !after_pause && now_ms - last_request_ms < 5000) {
++    return;
++  }
++  last_request_ms = now_ms;
++  set_turbo_fn(true);
++  if (!turbo_on || after_pause) {
++    REXUI_INFO("GPU clocks: AdrenoTools KGSL turbo requested ({})",
++               !turbo_on ? "startup" : "after pause/focus resume");
++  }
++  turbo_on = true;
++#else
++  (void)enabled;
++#endif
++}
++
+ }  // namespace vulkan
+ }  // namespace gpu
+ }  // namespace rex
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.h b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+index f83a358..0516649 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+@@ -47,6 +47,9 @@ class VulkanInstance : public rex::NonCopyable {
+ 
+   ~VulkanInstance();
+ 
++  /** Requests or releases Qualcomm KGSL GPU turbo clocks via libadrenotools on Android. */
++  static void RequestAndroidGpuTurbo(bool enabled);
++
+   /** Returns null when RenderDoc is not connected. */
+   RenderDocAPI* GetRenderDocAPI() const { return renderdoc_api_.get(); }
+ 
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+index a5a8cef..6fcdeb4 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -34,6 +34,21 @@ class VulkanSettings : public SettingOwner {
+               "created");
+   REX_SETTING(bool, submit_on_primary_buffer_end, true,
+               "Submit command buffer when PM4 primary buffer ends");
++  REX_SETTING(i32, mid_frame_submission_draws, REX_PLATFORM_ANDROID ? 600 : 0,
++              "Submit the open command buffer after this many draws to overlap GPU work with CPU "
++              "command building (0 disables)",
++              Range{0, 100000});
++  REX_SETTING(i32, drained_submission_draws, REX_PLATFORM_ANDROID ? 100 : 0,
++              "For the first 16 submissions after a full GPU drain, submit every this many draws "
++              "so the GPU resumes work immediately (0 disables)",
++              Range{0, 10000});
++  REX_SETTING(bool, mobile_ps_fp16, false,
++              "Decorate safe pixel-shader float arithmetic with SPIR-V RelaxedPrecision (FP16) "
++              "while keeping texture coords, depth, and overflow-prone math at FP32",
++              kRequiresRestart);
++  REX_SETTING(bool, adrenotools_turbo, false,
++              "Request Qualcomm KGSL GPU turbo clocks via libadrenotools and re-assert after "
++              "focus loss/pauses");
+   REX_SETTING(bool, dynamic_rendering, true,
+               "Use VK_KHR_dynamic_rendering when the device supports it, render passes otherwise");
+   REX_SETTING(i32, pipeline_creation_threads, -1,
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 85f8f8b..771cbef 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -367,6 +367,7 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+       // Bindings may reference the destroyed texture, so reset them.
+       ResetTextureBindings();
+     }
++    ForgetTextureFindMemo(texture);
+     auto found_texture_it = textures_.find(texture->GetKey());
+     REX_ASSERT(found_texture_it != textures_.end());
+     if (found_texture_it != textures_.end()) {
+@@ -894,10 +895,29 @@ void TextureCache::WatchCallback(void* context, [[maybe_unused]] void* data, u64
+ 
+ void TextureCache::DestroyAllTextures(bool from_destructor) {
+   ResetTextureBindings(from_destructor);
++  for (TextureFindMemoEntry& entry : texture_find_memo_) {
++    entry.texture = nullptr;
++  }
+   textures_.clear();
+   REX_PROFILE_PLOT("gpu/texture_cache/textures", 0);
+ }
+ 
++u32 TextureCache::GetTextureFindMemoIndex(const TextureKey& key) {
++  static_assert(sizeof(TextureKey) == 2 * sizeof(u64));
++  u64 words[2];
++  std::memcpy(words, &key, sizeof(words));
++  return static_cast<u32>((((words[0] * UINT64_C(0x9E3779B97F4A7C15)) ^ words[1]) *
++                           UINT64_C(0xBF58476D1CE4E5B9)) >>
++                          (64 - kTextureFindMemoSizeLog2));
++}
++
++void TextureCache::ForgetTextureFindMemo(const Texture* texture) {
++  TextureFindMemoEntry& entry = texture_find_memo_[GetTextureFindMemoIndex(texture->GetKey())];
++  if (entry.texture == texture) {
++    entry.texture = nullptr;
++  }
++}
++
+ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+   if (IsDrawResolutionScaled() && key.tiled && IsScaledResolveSupportedForFormat(key)) {
+     xenos::GuestTextureLayout scaled_resolve_guest_layout = key.GetGuestLayout();
+@@ -986,9 +1006,16 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+     get_host_extent(host_width, host_height, host_depth_or_array_size);
+   }
+ 
++  TextureFindMemoEntry& find_memo = texture_find_memo_[GetTextureFindMemoIndex(key)];
++  if (find_memo.texture && find_memo.key == key) {
++    return find_memo.texture;
++  }
++
+   auto found_texture_it = textures_.find(key);
+   if (found_texture_it != textures_.end()) {
+-    return found_texture_it->second.get();
++    find_memo.key = key;
++    find_memo.texture = found_texture_it->second.get();
++    return find_memo.texture;
+   }
+ 
+   Texture* texture;
+@@ -1001,6 +1028,8 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+     REX_ASSERT(new_texture->GetKey() == key);
+     texture = textures_.emplace(key, std::move(new_texture)).first->second.get();
+   }
++  find_memo.key = key;
++  find_memo.texture = texture;
+   REX_PROFILE_PLOT("gpu/texture_cache/textures", textures_.size());
+   texture->LogAction("Created");
+   return texture;
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index d82ff14..7432570 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -768,6 +768,16 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+ 
+   std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureKey::Hasher> textures_;
+ 
++  // OptXbox 0142: direct-mapped memo in front of textures_ (dropped on eviction/clear).
++  struct TextureFindMemoEntry {
++    TextureKey key;
++    Texture* texture = nullptr;
++  };
++  static constexpr u32 kTextureFindMemoSizeLog2 = 9;
++  std::array<TextureFindMemoEntry, size_t(1) << kTextureFindMemoSizeLog2> texture_find_memo_{};
++  static u32 GetTextureFindMemoIndex(const TextureKey& key);
++  void ForgetTextureFindMemo(const Texture* texture);
++
+   u64 textures_total_host_memory_usage_ = 0;
+ 
+   Texture* texture_used_first_ = nullptr;
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 0e99f3f..d7c0c6b 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -1452,10 +1452,15 @@ bool VulkanCommandProcessor::SetupContext() {
+   // Not to expose uninitialized memory.
+   std::memset(&system_constants_, 0, sizeof(system_constants_));
+ 
++  VulkanShader::SetMobileFragmentFp16Enabled(GetVulkanSettings().mobile_ps_fp16.Get());
++  draws_since_submission_ = 0;
++  drained_submission_ = 0;
++
+   return true;
+ }
+ 
+ void VulkanCommandProcessor::ShutdownContext() {
++  gpu::vulkan::VulkanInstance::RequestAndroidGpuTurbo(false);
+   army_ssao_mask_address_ = UINT32_MAX;
+   army_ssao_logged_ = false;
+   split_occlusion_query_address_ = UINT32_MAX;
+@@ -3878,6 +3883,22 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+     }
+   }
+ 
++  // OptXbox 0157: overlap GPU execution with CPU command recording, submitting every
++  // drained_submission_draws right after a GPU drain (first 16 submissions) and every
++  // mid_frame_submission_draws otherwise.
++  ++draws_since_submission_;
++  u32 submission_draws =
++      static_cast<u32>(std::max(GetVulkanSettings().mid_frame_submission_draws.Get(), 0));
++  const i32 drained_draws = GetVulkanSettings().drained_submission_draws.Get();
++  if (drained_draws > 0 && GetCurrentSubmission() < drained_submission_ + 16) {
++    const u32 drained_u32 = static_cast<u32>(drained_draws);
++    submission_draws = submission_draws ? std::min(submission_draws, drained_u32) : drained_u32;
++  }
++  if (submission_draws && draws_since_submission_ >= submission_draws && submission_open_ &&
++      !scratch_buffer_used_ && CanEndSubmissionImmediately()) {
++    EndSubmission(false);
++  }
++
+   return true;
+ }
+ 
+@@ -5791,9 +5812,12 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     fences_free_.pop_back();
+ 
+     submission_open_ = false;
++    draws_since_submission_ = 0;
+   }
+ 
+   if (is_closing_frame) {
++    gpu::vulkan::VulkanInstance::RequestAndroidGpuTurbo(
++        GetVulkanSettings().adrenotools_turbo.Get());
+     army_ssao_mask_address_ = UINT32_MAX;
+     if (GetXenosSettings().clear_memory_page_state.Get() && shared_memory_) {
+       shared_memory_->SetSystemPageFlagsValidWithGPUDataWritten();
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index ff2d290..0174772 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -471,7 +471,11 @@ class VulkanCommandProcessor : public CommandProcessor {
+   bool AwaitAllQueueOperationsCompletion() {
+     ++perf_stats_.awaits;
+     CheckSubmissionFenceAndDeviceLoss(GetCurrentSubmission());
+-    return !submission_open_ && submissions_in_flight_fences_.empty();
++    const bool drained = !submission_open_ && submissions_in_flight_fences_.empty();
++    if (drained) {
++      drained_submission_ = GetCurrentSubmission();
++    }
++    return drained;
+   }
+   /** Reports whether a submission can end immediately at the primary buffer end. */
+   bool CanEndSubmissionImmediately() const;
+@@ -934,6 +938,8 @@ class VulkanCommandProcessor : public CommandProcessor {
+     u32 awaits = 0;
+     u64 fence_wait_us = 0;
+   };
++  u32 draws_since_submission_ = 0;
++  u64 drained_submission_ = 0;
+   MobilePerfStats perf_stats_{};
+ };
+ 
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index 7c6b48e..540fbdb 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -17,6 +17,7 @@
+ #include <xxhash.h>
+ #include <array>
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
+@@ -574,6 +575,7 @@ void VulkanPipelineCache::EndSubmission() {
+     storage_.shader_file_flush_needed = false;
+     storage_.pipeline_file_flush_needed = false;
+   }
++  SaveDriverPipelineCacheIfDue();
+ }
+ 
+ void VulkanPipelineCache::InitializeDriverPipelineCache() {
+@@ -617,44 +619,80 @@ void VulkanPipelineCache::InitializeDriverPipelineCache() {
+     vk_pipeline_cache_ = VK_NULL_HANDLE;
+     REXGPU_WARN("VulkanPipelineCache: vkCreatePipelineCache failed; continuing without cache");
+   }
++  vk_pipeline_cache_dirty_count_.store(0, std::memory_order_relaxed);
++  vk_pipeline_cache_last_save_ms_ = static_cast<u64>(
++      std::chrono::duration_cast<std::chrono::milliseconds>(
++          std::chrono::steady_clock::now().time_since_epoch())
++          .count());
+ }
+ 
+-void VulkanPipelineCache::SaveAndDestroyDriverPipelineCache() {
+-  if (vk_pipeline_cache_ == VK_NULL_HANDLE) {
++void VulkanPipelineCache::SaveDriverPipelineCacheLocked() {
++  if (vk_pipeline_cache_ == VK_NULL_HANDLE || vk_pipeline_cache_path_.empty()) {
+     return;
+   }
+   const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+   const VkDevice device = vulkan_device->GetDevice();
+ 
+-  if (!vk_pipeline_cache_path_.empty()) {
+-    size_t data_size = 0;
+-    if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &data_size, nullptr) == VK_SUCCESS &&
+-        data_size > 0 && data_size <= 128 * 1024 * 1024) {
+-      std::vector<u8> data(data_size);
+-      if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &data_size, data.data()) ==
+-              VK_SUCCESS &&
+-          data_size > 0) {
+-        std::error_code ec;
+-        if (vk_pipeline_cache_path_.has_parent_path()) {
+-          std::filesystem::create_directories(vk_pipeline_cache_path_.parent_path(), ec);
+-        }
+-        std::filesystem::path tmp = vk_pipeline_cache_path_;
+-        tmp += ".tmp";
+-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+-        if (out && out.write(reinterpret_cast<const char*>(data.data()),
+-                             static_cast<std::streamsize>(data_size))) {
+-          out.close();
+-          std::filesystem::rename(tmp, vk_pipeline_cache_path_, ec);
+-          if (!ec) {
+-            REXGPU_INFO("VulkanPipelineCache: saved {} bytes to '{}'", data_size,
+-                        vk_pipeline_cache_path_.string());
+-          }
++  size_t data_size = 0;
++  if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &data_size, nullptr) == VK_SUCCESS &&
++      data_size > 0 && data_size <= 128 * 1024 * 1024) {
++    std::vector<u8> data(data_size);
++    if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &data_size, data.data()) ==
++            VK_SUCCESS &&
++        data_size > 0) {
++      std::error_code ec;
++      if (vk_pipeline_cache_path_.has_parent_path()) {
++        std::filesystem::create_directories(vk_pipeline_cache_path_.parent_path(), ec);
++      }
++      std::filesystem::path tmp = vk_pipeline_cache_path_;
++      tmp += ".tmp";
++      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
++      if (out && out.write(reinterpret_cast<const char*>(data.data()),
++                           static_cast<std::streamsize>(data_size))) {
++        out.close();
++        std::filesystem::rename(tmp, vk_pipeline_cache_path_, ec);
++        if (!ec) {
++          REXGPU_INFO("VulkanPipelineCache: saved {} bytes to '{}'", data_size,
++                      vk_pipeline_cache_path_.string());
+         }
+       }
+     }
+   }
+-  dfn.vkDestroyPipelineCache(device, vk_pipeline_cache_, nullptr);
++}
++
++void VulkanPipelineCache::SaveDriverPipelineCacheIfDue() {
++  if (vk_pipeline_cache_ == VK_NULL_HANDLE || vk_pipeline_cache_path_.empty()) {
++    return;
++  }
++  if (vk_pipeline_cache_dirty_count_.load(std::memory_order_relaxed) < 8) {
++    return;
++  }
++  const u64 now_ms = static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                          std::chrono::steady_clock::now().time_since_epoch())
++                                          .count());
++  if (now_ms - vk_pipeline_cache_last_save_ms_ < 60000) {
++    return;
++  }
++  // OptXbox 0174: take exclusive lock only if no pipeline creation thread is currently compiling.
++  std::unique_lock<std::shared_mutex> lock(vk_pipeline_cache_mutex_, std::try_to_lock);
++  if (!lock.owns_lock()) {
++    return;
++  }
++  vk_pipeline_cache_last_save_ms_ = now_ms;
++  vk_pipeline_cache_dirty_count_.store(0, std::memory_order_relaxed);
++  SaveDriverPipelineCacheLocked();
++}
++
++void VulkanPipelineCache::SaveAndDestroyDriverPipelineCache() {
++  std::unique_lock<std::shared_mutex> lock(vk_pipeline_cache_mutex_);
++  if (vk_pipeline_cache_ == VK_NULL_HANDLE) {
++    return;
++  }
++  SaveDriverPipelineCacheLocked();
++  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++  vulkan_device->GetFunctions().vkDestroyPipelineCache(vulkan_device->GetDevice(),
++                                                       vk_pipeline_cache_, nullptr);
+   vk_pipeline_cache_ = VK_NULL_HANDLE;
+ }
+ 
+@@ -2269,8 +2307,15 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+   const VkDevice device = vulkan_device->GetDevice();
+   VkPipeline pipeline;
+-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, vk_pipeline_cache_, 1,
+-                                                         &pipeline_create_info, nullptr, &pipeline);
++  VkResult create_result;
++  {
++    std::shared_lock<std::shared_mutex> cache_lock(vk_pipeline_cache_mutex_);
++    create_result = dfn.vkCreateGraphicsPipelines(device, vk_pipeline_cache_, 1,
++                                                  &pipeline_create_info, nullptr, &pipeline);
++  }
++  if (create_result == VK_SUCCESS) {
++    vk_pipeline_cache_dirty_count_.fetch_add(1, std::memory_order_relaxed);
++  }
+   if (create_result != VK_SUCCESS) {
+     u64 ps_hash = creation_arguments.pixel_shader
+                       ? creation_arguments.pixel_shader->GetShader().GetUcodeDataHash()
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.h b/src/gpu/xenos/vulkan/pipeline_cache.h
+index db95d8a..3bcdec3 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.h
++++ b/src/gpu/xenos/vulkan/pipeline_cache.h
+@@ -28,6 +28,7 @@
+ #include <mutex>
+ #include <queue>
+ #include <set>
++#include <shared_mutex>
+ #include <thread>
+ #include <type_traits>
+ #include <unordered_map>
+@@ -395,9 +396,14 @@ class VulkanPipelineCache {
+   gpu::ShaderStorage<Shader, PipelineStoredDescription> storage_;
+ 
+   void InitializeDriverPipelineCache();
++  void SaveDriverPipelineCacheIfDue();
++  void SaveDriverPipelineCacheLocked();
+   void SaveAndDestroyDriverPipelineCache();
++  mutable std::shared_mutex vk_pipeline_cache_mutex_;
+   VkPipelineCache vk_pipeline_cache_ = VK_NULL_HANDLE;
+   std::filesystem::path vk_pipeline_cache_path_;
++  std::atomic<u32> vk_pipeline_cache_dirty_count_{0};
++  u64 vk_pipeline_cache_last_save_ms_ = 0;
+ 
+   mutable std::mutex creation_request_lock_;
+   std::condition_variable creation_request_cond_;
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 5ab9f6f..7fc057b 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -593,6 +593,20 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
+   if (path_ == Path::kHostRenderTargets) {
+     gamma_render_target_as_unorm16_ = gamma_render_target_as_unorm16_requested;
+ 
++    color_7e3_as_r11g11b10_ = false;
++    if (command_processor_.GetXenosSettings().render_target_7e3_as_r11g11b10.Get()) {
++      constexpr VkFormatFeatureFlags kR11G11B10Features =
++          VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
++          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
++      VkFormatProperties r11g11b10_properties;
++      ifn.vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_B10G11R11_UFLOAT_PACK32,
++                                              &r11g11b10_properties);
++      color_7e3_as_r11g11b10_ =
++          (r11g11b10_properties.optimalTilingFeatures & kR11G11B10Features) == kR11G11B10Features;
++      REXGPU_INFO("VulkanRenderTargetCache: 7e3 HDR render targets as 32-bpp B10G11R11_UFLOAT {}",
++                  color_7e3_as_r11g11b10_ ? "enabled" : "requested, but unsupported on this GPU");
++    }
++
+     depth_float24_round_ = command_processor_.GetXenosSettings().depth_float24_round.Get();
+     depth_float24_convert_in_pixel_shader_ =
+         command_processor_.GetXenosSettings().depth_float24_convert_in_pixel_shader.Get();
+@@ -1653,7 +1667,7 @@ VkFormat VulkanRenderTargetCache::GetColorVulkanFormat(
+     xenos::ColorRenderTargetFormat format) const {
+   VkFormat vulkan_format = GetColorRenderTargetVulkanFormat(
+       format, {gamma_render_target_as_unorm16_, color_rg16_draw_format_fallback_to_float_,
+-               color_rgba16_draw_format_fallback_to_float_});
++               color_rgba16_draw_format_fallback_to_float_, color_7e3_as_r11g11b10_});
+   if (vulkan_format == VK_FORMAT_UNDEFINED) {
+     REX_UNHANDLED_CASE(format);
+   }
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.h b/src/gpu/xenos/vulkan/render_target_cache.h
+index a4d09b9..a9199ed 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.h
++++ b/src/gpu/xenos/vulkan/render_target_cache.h
+@@ -741,6 +741,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+   bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
+ 
+   bool gamma_render_target_as_unorm16_ = false;
++  bool color_7e3_as_r11g11b10_ = false;
+ 
+   bool depth_unorm24_vulkan_format_supported_ = false;
+   bool depth_float24_round_ = false;
+diff --git a/src/gpu/xenos/vulkan/render_target_formats.h b/src/gpu/xenos/vulkan/render_target_formats.h
+index 0af1aa4..906de03 100644
+--- a/src/gpu/xenos/vulkan/render_target_formats.h
++++ b/src/gpu/xenos/vulkan/render_target_formats.h
+@@ -31,6 +31,7 @@ struct ColorRenderTargetFormatOptions {
+   bool gamma_as_unorm16 = false;
+   bool rg16_fallback_to_float = false;
+   bool rgba16_fallback_to_float = false;
++  bool color_7e3_as_r11g11b10 = false;
+ };
+ 
+ /** Host format of a guest color render target, or VK_FORMAT_UNDEFINED for an unknown format. */
+@@ -46,7 +47,8 @@ constexpr VkFormat GetColorRenderTargetVulkanFormat(xenos::ColorRenderTargetForm
+       return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
+-      return VK_FORMAT_R16G16B16A16_SFLOAT;
++      return options.color_7e3_as_r11g11b10 ? VK_FORMAT_B10G11R11_UFLOAT_PACK32
++                                           : VK_FORMAT_R16G16B16A16_SFLOAT;
+     case xenos::ColorRenderTargetFormat::k_16_16:
+       return options.rg16_fallback_to_float ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R16G16_SNORM;
+     case xenos::ColorRenderTargetFormat::k_16_16_16_16:
+diff --git a/src/gpu/xenos/vulkan/shader.cpp b/src/gpu/xenos/vulkan/shader.cpp
+index 95c4a90..56c884b 100644
+--- a/src/gpu/xenos/vulkan/shader.cpp
++++ b/src/gpu/xenos/vulkan/shader.cpp
+@@ -9,7 +9,12 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
+ #include <cstdint>
++#include <cstring>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include "gpu/xenos/vulkan/shader.h"
+@@ -18,6 +23,226 @@
+ 
+ namespace rex::gpu::vulkan {
+ 
++namespace {
++
++std::atomic<bool> g_mobile_ps_fp16{false};
++
++// OptXbox 0114 + 0116: adds OpDecorate <id> RelaxedPrecision (FP16) to safe fragment-shader float
++// arithmetic while preserving full FP32 on anything feeding texture coordinates/LOD/gradients/Dref,
++// gl_FragDepth, or overflow-prone ops (Dot, FDiv, Pow/Exp/Log, Sqrt/InverseSqrt, Normalize, etc.).
++bool RelaxFragmentPrecision(std::vector<u32>& code, u32* out_count) {
++  if (code.size() < 5 || code[0] != 0x07230203u) {
++    return false;
++  }
++  enum : u32 {
++    kOpExtInstImport = 11,
++    kOpExtInst = 12,
++    kOpEntryPoint = 15,
++    kOpTypeFloat = 22,
++    kOpTypeVector = 23,
++    kOpStore = 62,
++    kOpDecorate = 71,
++    kOpMemberDecorate = 72,
++    kOpImageSampleImplicitLod = 87,
++    kOpImageSampleProjDrefExplicitLod = 94,
++    kOpImageFetch = 95,
++    kOpImageGather = 96,
++    kOpImageDrefGather = 97,
++    kOpImageSparseSampleImplicitLod = 305,
++    kOpImageSparseGather = 316,
++  };
++  struct Inst {
++    size_t at;
++    u32 op;
++    u32 words;
++  };
++  std::vector<Inst> insts;
++  insts.reserve(code.size() / 3);
++  bool is_fragment = false;
++  std::unordered_set<u32> float_types;
++  std::unordered_set<u32> glsl_sets;
++  std::unordered_set<u32> frag_depth_vars;
++  std::unordered_set<u32> already_relaxed;
++  std::unordered_map<u32, size_t> def;
++
++  for (size_t i = 5; i < code.size();) {
++    const u32 words = code[i] >> 16;
++    const u32 op = code[i] & 0xFFFFu;
++    if (!words || i + words > code.size()) {
++      return false;
++    }
++    insts.push_back({i, op, words});
++    if (op == kOpEntryPoint && words > 1 && code[i + 1] == 4 /*Fragment*/) {
++      is_fragment = true;
++    }
++    if (op == kOpTypeFloat && words >= 3 && code[i + 2] == 32) {
++      float_types.insert(code[i + 1]);
++    }
++    if (op == kOpTypeVector && words >= 3 && float_types.count(code[i + 2])) {
++      float_types.insert(code[i + 1]);
++    }
++    if (op == kOpExtInstImport && words >= 5 &&
++        std::strncmp(reinterpret_cast<const char*>(&code[i + 2]), "GLSL.std.450", 12) == 0) {
++      glsl_sets.insert(code[i + 1]);
++    }
++    if (op == kOpDecorate && words >= 4 && code[i + 2] == 11 /*BuiltIn*/ &&
++        code[i + 3] == 22 /*FragDepth*/) {
++      frag_depth_vars.insert(code[i + 1]);
++    }
++    if (op == kOpDecorate && words >= 3 && code[i + 2] == 0 /*RelaxedPrecision*/) {
++      already_relaxed.insert(code[i + 1]);
++    }
++    i += words;
++  }
++  if (!is_fragment) {
++    return false;
++  }
++
++  auto is_float_arith = [&](const Inst& in) {
++    switch (in.op) {
++      case 127:  // FNegate
++      case 129:  // FAdd
++      case 131:  // FSub
++      case 133:  // FMul
++      case 136:  // FDiv
++      case 140:  // FRem
++      case 141:  // FMod
++      case 142:  // VectorTimesScalar
++      case 143:  // MatrixTimesScalar
++      case 144:  // VectorTimesMatrix
++      case 145:  // MatrixTimesVector
++      case 146:  // MatrixTimesMatrix
++      case 148:  // Dot
++        return in.words >= 4 && float_types.count(code[in.at + 1]) != 0;
++      case kOpExtInst:
++        return in.words >= 5 && float_types.count(code[in.at + 1]) != 0 &&
++               glsl_sets.count(code[in.at + 3]) != 0;
++      default:
++        return false;
++    }
++  };
++  auto has_result = [&](u32 op) {
++    return op == kOpExtInst || (op >= 79 && op <= 83) /*Vector/Composite*/ ||
++           (op >= 109 && op <= 116) /*Conversions*/ || (op >= 126 && op <= 152) ||
++           op == 169 /*Select*/ || op == 61 /*Load*/ || op == 245 /*Phi*/;
++  };
++  for (size_t k = 0; k < insts.size(); ++k) {
++    if (has_result(insts[k].op) && insts[k].words >= 3) {
++      def[code[insts[k].at + 2]] = k;
++    }
++  }
++
++  // Full-FP32 roots: image sampling coords/Dref/LOD/gradients, gl_FragDepth, and overflow-prone ops.
++  std::vector<u32> stack;
++  std::unordered_set<u32> keep;
++  for (const Inst& in : insts) {
++    const bool sample = (in.op >= kOpImageSampleImplicitLod &&
++                         in.op <= kOpImageSampleProjDrefExplicitLod) ||
++                        in.op == kOpImageFetch || in.op == kOpImageGather ||
++                        in.op == kOpImageDrefGather ||
++                        (in.op >= kOpImageSparseSampleImplicitLod &&
++                         in.op <= kOpImageSparseGather);
++    if (sample && in.words >= 5) {
++      for (u32 w = 4; w < in.words; ++w) {
++        stack.push_back(code[in.at + w]);
++      }
++    }
++    if (in.op == kOpStore && in.words >= 3 && frag_depth_vars.count(code[in.at + 1])) {
++      stack.push_back(code[in.at + 2]);
++    }
++    bool overflow_prone =
++        in.op == 148 /*Dot*/ || in.op == 136 /*FDiv*/ || in.op == 140 /*FRem*/ ||
++        in.op == 141 /*FMod*/;
++    if (in.op == kOpExtInst && in.words >= 5 && glsl_sets.count(code[in.at + 3])) {
++      switch (code[in.at + 4]) {
++        case 26:  // Pow
++        case 27:  // Exp
++        case 28:  // Log
++        case 29:  // Exp2
++        case 30:  // Log2
++        case 31:  // Sqrt
++        case 32:  // InverseSqrt
++        case 66:  // Length
++        case 67:  // Distance
++        case 69:  // Normalize
++        case 70:  // FaceForward
++        case 71:  // Reflect
++        case 72:  // Refract
++          overflow_prone = true;
++          break;
++        default:
++          break;
++      }
++    }
++    if (overflow_prone && in.words >= 4) {
++      stack.push_back(code[in.at + 2]);
++    }
++  }
++  while (!stack.empty()) {
++    const u32 id = stack.back();
++    stack.pop_back();
++    if (!keep.insert(id).second) {
++      continue;
++    }
++    auto it = def.find(id);
++    if (it == def.end()) {
++      continue;
++    }
++    const Inst& in = insts[it->second];
++    const u32 first = in.op == kOpExtInst ? 5 : 3;
++    for (u32 w = first; w < in.words; ++w) {
++      stack.push_back(code[in.at + w]);
++    }
++  }
++
++  std::vector<u32> relax;
++  for (const Inst& in : insts) {
++    if (!is_float_arith(in)) {
++      continue;
++    }
++    const u32 id = code[in.at + 2];
++    if (!keep.count(id) && !already_relaxed.count(id)) {
++      relax.push_back(id);
++    }
++  }
++  if (relax.empty()) {
++    return false;
++  }
++
++  size_t insert_at = 0;
++  for (const Inst& in : insts) {
++    if (in.op == kOpDecorate || in.op == kOpMemberDecorate) {
++      insert_at = in.at;
++      break;
++    }
++  }
++  if (!insert_at) {
++    return false;
++  }
++  std::vector<u32> add;
++  add.reserve(relax.size() * 3);
++  for (u32 id : relax) {
++    add.push_back((3u << 16) | kOpDecorate);
++    add.push_back(id);
++    add.push_back(0);  // RelaxedPrecision
++  }
++  code.insert(code.begin() + static_cast<std::ptrdiff_t>(insert_at), add.begin(), add.end());
++  if (out_count) {
++    *out_count = static_cast<u32>(relax.size());
++  }
++  return true;
++}
++
++}  // namespace
++
++void VulkanShader::SetMobileFragmentFp16Enabled(bool enabled) {
++  g_mobile_ps_fp16.store(enabled, std::memory_order_relaxed);
++}
++
++bool VulkanShader::IsMobileFragmentFp16Enabled() {
++  return g_mobile_ps_fp16.load(std::memory_order_relaxed);
++}
++
+ VulkanShader::VulkanTranslation::~VulkanTranslation() {
+   if (shader_module_) {
+     const gpu::vulkan::VulkanDevice* const vulkan_device =
+@@ -42,6 +267,25 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+   shader_module_create_info.flags = 0;
+   shader_module_create_info.codeSize = GetTranslatedBinary().size();
+   shader_module_create_info.pCode = reinterpret_cast<const u32*>(GetTranslatedBinary().data());
++
++  std::vector<u32> relaxed_spirv;
++  if (g_mobile_ps_fp16.load(std::memory_order_relaxed) &&
++      GetShader().GetType() == xenos::ShaderType::kPixel &&
++      (GetTranslatedBinary().size() & 3u) == 0 && !GetTranslatedBinary().empty()) {
++    relaxed_spirv.resize(GetTranslatedBinary().size() / sizeof(u32));
++    std::memcpy(relaxed_spirv.data(), GetTranslatedBinary().data(), GetTranslatedBinary().size());
++    u32 relaxed_count = 0;
++    if (RelaxFragmentPrecision(relaxed_spirv, &relaxed_count)) {
++      shader_module_create_info.codeSize = relaxed_spirv.size() * sizeof(u32);
++      shader_module_create_info.pCode = relaxed_spirv.data();
++      static std::atomic<u32> logged{0};
++      if (logged.fetch_add(1, std::memory_order_relaxed) < 3) {
++        REXGPU_INFO("Mobile FP16 RelaxedPrecision applied to PS {:016X} ({} ops relaxed)",
++                    GetShader().GetUcodeDataHash(), relaxed_count);
++      }
++    }
++  }
++
+   if (vulkan_device->GetFunctions().vkCreateShaderModule(vulkan_device->GetDevice(),
+                                                          &shader_module_create_info, nullptr,
+                                                          &shader_module_) != VK_SUCCESS) {
+diff --git a/src/gpu/xenos/vulkan/shader.h b/src/gpu/xenos/vulkan/shader.h
+index 45e9187..64d404b 100644
+--- a/src/gpu/xenos/vulkan/shader.h
++++ b/src/gpu/xenos/vulkan/shader.h
+@@ -49,6 +49,9 @@ class VulkanShader : public SPIRVShader {
+   void SetTextureBindingLayoutUserUID(size_t uid) { texture_binding_layout_user_uid_ = uid; }
+   void SetSamplerBindingLayoutUserUID(size_t uid) { sampler_binding_layout_user_uid_ = uid; }
+ 
++  static void SetMobileFragmentFp16Enabled(bool enabled);
++  static bool IsMobileFragmentFp16Enabled();
++
+  protected:
+   std::unique_ptr<Translation> CreateTranslationInstance(u64 modification) override;
+ 
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 3222e14..2bcf31d 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -142,6 +142,11 @@ class XenosSettings : public SettingOwner {
+               "allow hardware FMA contraction, and use implicit LOD for 2D pixel-shader texture "
+               "fetches",
+               kRequiresRestart);
++  REX_SETTING(bool, render_target_7e3_as_r11g11b10, false,
++              "Store k_2_10_10_10_FLOAT (7e3) HDR render targets as 32-bpp B10G11R11_UFLOAT "
++              "instead of 64-bpp R16G16B16A16_SFLOAT to halve GMEM/DRAM color bandwidth (drops "
++              "2-bit RT alpha)",
++              kRequiresRestart);
+ 
+  protected:
+   XenosSettings() : SettingOwner("gpu.xenos") {}
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index c7c9e48..8677af9 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -2367,7 +2367,20 @@ void PhysicalHeap::EnableAccessCallbacks(u32 physical_address, u32 length,
+   u32 protect_system_page_first = UINT32_MAX;
+   const DeferredLogScope deferred_logs;
+   std::lock_guard lock(memory_->watch_mutex_);
++  const bool skip_watched_blocks = enable_invalidation_notifications && !enable_data_providers;
+   for (u32 i = system_page_first; i <= system_page_last; ++i) {
++    // OptXbox 0144: skip whole 64-page blocks already watched instead of scanning page by page.
++    if (skip_watched_blocks && !(i & 63) && system_page_last - i >= 63 &&
++        system_page_flags_[i >> 6].notify_on_invalidation == UINT64_MAX) {
++      if (protect_system_page_first != UINT32_MAX) {
++        rex::memory::Protect(
++            protect_base + static_cast<size_t>(protect_system_page_first) * system_page_size_,
++            static_cast<size_t>(i - protect_system_page_first) * system_page_size_, protect_access);
++        protect_system_page_first = UINT32_MAX;
++      }
++      i += 63;
++      continue;
++    }
+     SystemPageFlagsBlock& page_flags_block = system_page_flags_[i >> 6];
+     u64 page_flags_bit = static_cast<u64>(1) << (i & 63);
+     u32 guest_page_number =
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+index bbb38a5..4598fd4 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+@@ -529,6 +529,11 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(GuestPtrT<X_RTL_CRITICAL_SECT
+ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
+   u32 cur_thread = KernelThread::GetCallingThread()->GetGuestObject();
+   u32 spin_count = cs->header.absolute * 256;
++#if REX_PLATFORM_ANDROID
++  // OptXbox 0177: cap guest critical-section spin loops on Android so contended job workers
++  // yield/sleep instead of burning ~10-14% CPU in tight CAS loops.
++  spin_count = std::min<u32>(spin_count, 64u);
++#endif
+ 
+   if (cs->owning_thread == cur_thread) {
+     AddLockCount(*cs, 1);
+@@ -555,6 +560,9 @@ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
+         spinning = false;
+         break;
+       }
++#if defined(__aarch64__) || defined(_M_ARM64)
++      asm volatile("yield" ::: "memory");
++#endif
+     }
+   }
+ 

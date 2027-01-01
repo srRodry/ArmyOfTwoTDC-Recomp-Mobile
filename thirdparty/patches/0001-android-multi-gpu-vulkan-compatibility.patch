@@ -1,0 +1,82 @@
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_device.cpp b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+index 669b8ef..3e1255f 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+@@ -105,11 +105,17 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+       return nullptr;
+     }
+     if (!supported_features.vertexPipelineStoresAndAtomics) {
+-      REXUI_WARN(
+-          "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
+-          "is required for Vulkan GPU emulation parity",
++      if (settings.require_vertex_pipeline_stores_and_atomics.Get()) {
++        REXUI_WARN(
++            "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
++            "is required when gpu.vulkan.require_vertex_pipeline_stores_and_atomics=true",
++            std::string_view{properties.deviceName});
++        return nullptr;
++      }
++      REXUI_INFO(
++          "Vulkan device '{}' lacks vertexPipelineStoresAndAtomics; using compute-shader "
++          "memexport fallback (Mali/Xclipse compatibility mode)",
+           std::string_view{properties.deviceName});
+-      return nullptr;
+     }
+     if (settings.require_geometry_shader.Get() && !supported_features.geometryShader) {
+       REXUI_WARN(
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+index 96941f0..56daeeb 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -55,15 +55,24 @@ class VulkanSettings : public SettingOwner {
+   REX_SETTING(std::string, render_target_path, "",
+               "Render target implementation path. When empty, the driver uses host framebuffers",
+               Allowed("", "fbo", "fsi"), kInitOnly);
+-  REX_SETTING(bool, sparse_shared_memory, true, "Use sparse shared memory", kRequiresRestart);
+-  REX_SETTING(bool, require_geometry_shader, !REX_PLATFORM_MAC,
++  REX_SETTING(bool, sparse_shared_memory, !REX_PLATFORM_ANDROID, "Use sparse shared memory",
++              kRequiresRestart);
++  REX_SETTING(bool, require_geometry_shader, !(REX_PLATFORM_MAC || REX_PLATFORM_ANDROID),
+               "Require geometryShader support, disable to allow the fallback primitive emulation "
+               "paths",
+               kInitOnly);
+-  REX_SETTING(bool, require_fill_mode_non_solid, !REX_PLATFORM_MAC,
++  REX_SETTING(bool, require_fill_mode_non_solid, !(REX_PLATFORM_MAC || REX_PLATFORM_ANDROID),
+               "Require fillModeNonSolid support, disable to allow the fallback to solid fill for "
+               "line and point polygon modes",
+               kInitOnly);
++  REX_SETTING(bool, require_vertex_pipeline_stores_and_atomics, !REX_PLATFORM_ANDROID,
++              "Require vertexPipelineStoresAndAtomics, disable to allow compute-shader memexport "
++              "fallback on Mali, Xclipse and mobile GPUs",
++              kInitOnly);
++  REX_SETTING(std::string, pipeline_cache_path, "",
++              "Path to a persistent VkPipelineCache binary file (overridden by "
++              "REX_PIPELINE_CACHE_PATH)",
++              kInitOnly);
+   REX_SETTING(bool, log_debug_messages, true, "Log Vulkan debug messages");
+   REX_SETTING(bool, render_pass_clear, true, "Clear render pass during presentation");
+   REX_SETTING(bool, allow_present_mode_immediate, true,
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index a949d86..bfbf497 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -122,6 +122,19 @@ class XenosSettings : public SettingOwner {
+               "With draw resolution scaling, take the texture fetch offsets and getWeights of "
+               "resolution scaled textures in host texels instead of guest texels",
+               kRequiresRestart);
++  REX_SETTING(bool, ao2dc_disable_ssao, true,
++              "AO2DC: replace the blurred SSAO resolve buffer with no occlusion (0xFF) to prevent "
++              "horizontal stripe artifacts");
++  REX_SETTING(bool, ao2dc_async_occlusion_queries, true,
++              "AO2DC: read back occlusion queries asynchronously as GPU submissions finish instead "
++              "of stalling the Vulkan queue on every flare test");
++  REX_SETTING(std::string, readback_resolve_formats, "",
++              "Comma-separated list of Xenos TextureFormat numeric IDs eligible for resolve "
++              "readback (empty reads back all formats; AO2DC uses \"38\")");
++  REX_SETTING(i32, readback_resolve_small_bytes, 4096,
++              "Always allow resolve readback for buffers up to this size in bytes (exposure/tile "
++              "probes)",
++              Range{0, 16777216});
+ 
+  protected:
+   XenosSettings() : SettingOwner("gpu.xenos") {}

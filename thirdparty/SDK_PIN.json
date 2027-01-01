@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/rexglue/rexglue-sdk.git",
+  "version": "0.16.1",
+  "tag": "v0.16.1",
+  "commit": "62ca06cdb403dcd7c3b87407d8295d6ec90d5e60",
+  "adrenotools": {
+    "repository": "https://github.com/bylaws/libadrenotools.git",
+    "note": "Optional for custom Mesa Turnip drivers on Qualcomm Adreno devices; Mali and Xclipse use Android system Vulkan directly."
+  }
+}

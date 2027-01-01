@@ -1,0 +1,95 @@
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -947,6 +947,9 @@
+     u64 shmem_upload_bytes = 0;
+     u32 awaits = 0;
+     u64 fence_wait_us = 0;
++    u32 rb_skips = 0;
++    u64 rb_wait_us = 0;
++    u64 me_wait_us = 0;
+   };
+   u32 draws_since_submission_ = 0;
+   u64 drained_submission_ = 0;
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -3275,8 +3275,7 @@
+ }
+ 
+ void VulkanCommandProcessor::PrepareForWait(bool is_memory, u32 address, u32 attempt) {
+-  if ((is_memory || attempt >= 1 || !deferred_guest_writes_.empty()) && submission_open_ &&
+-      CanEndSubmissionImmediately()) {
++  if ((is_memory || attempt >= 1) && submission_open_ && CanEndSubmissionImmediately()) {
+     EndSubmission(false);
+   }
+   if (!pending_memexport_readbacks_.empty()) {
+@@ -4424,7 +4423,12 @@
+       !CanEndSubmissionImmediately()) {
+     return;
+   }
++  const auto me_wait_t0 = std::chrono::steady_clock::now();
+   CheckSubmissionFenceAndDeviceLoss(target_submission);
++  perf_stats_.me_wait_us += static_cast<u64>(
++      std::chrono::duration_cast<std::chrono::microseconds>(
++          std::chrono::steady_clock::now() - me_wait_t0)
++          .count());
+   ApplyCompletedMemexportReadbacks();
+ }
+ 
+@@ -4884,18 +4888,25 @@
+   switch (read_plan.source) {
+     case readback::ResolveReadSource::kNone:
+       return true;
+-    case readback::ResolveReadSource::kWrittenSlot:
+-      if (!AwaitAllQueueOperationsCompletion()) {
++    case readback::ResolveReadSource::kWrittenSlot: {
++      const auto rb_wait_t0 = std::chrono::steady_clock::now();
++      const bool ok = AwaitAllQueueOperationsCompletion();
++      perf_stats_.rb_wait_us += static_cast<u64>(
++          std::chrono::duration_cast<std::chrono::microseconds>(
++              std::chrono::steady_clock::now() - rb_wait_t0)
++              .count());
++      if (!ok) {
+         return true;
+       }
+       break;
++    }
+     case readback::ResolveReadSource::kPreviousSlot:
+-      // Never read a slot whose copy is still in flight.
+-      if (read_plan.await_submission) {
+-        CheckSubmissionFenceAndDeviceLoss(read_plan.await_submission);
+-        if (submission_completed_ < read_plan.await_submission) {
+-          return true;
+-        }
++      // Never read a slot whose copy is still in flight, and never stall the CPU pipeline waiting
++      // on a 1-frame-old resolve readback: CheckSubmissionFenceAndDeviceLoss(0) above already
++      // polled completed fences non-blockingly, so skip this frame if still busy.
++      if (read_plan.await_submission && submission_completed_ < read_plan.await_submission) {
++        ++perf_stats_.rb_skips;
++        return true;
+       }
+       read_index = previous_index;
+       break;
+@@ -5927,16 +5938,17 @@
+       const double frame_ms = (secs * 1000.0) / f;
+       REXGPU_INFO(
+           "AO2DC Perf ({:.1f}s): fps={:.1f} frame={:.1f}ms | draws={:.0f}/f subs={:.1f}/f "
+-          "rpass={:.0f}/f xfer={:.0f}/f resolves={:.0f}/f(dir={:.0f} rb={:.1f}) "
++          "rpass={:.0f}/f xfer={:.0f}/f resolves={:.0f}/f(dir={:.0f} rb={:.1f} skip={:.1f}) "
+           "memexp={:.1f}/f({:.0f}KB) texld={:.0f}/f shmem={:.0f}KB/f awaits={:.1f}/f "
+-          "wait={:.1f}ms/f",
++          "wait={:.1f}ms/f(rb={:.1f} me={:.1f})",
+           secs, fps, frame_ms, perf_stats_.draws / f, perf_stats_.submissions / f,
+           perf_stats_.render_passes / f, perf_stats_.transfer_passes / f,
+           perf_stats_.resolves / f, perf_stats_.direct_resolves / f,
+-          perf_stats_.readback_resolves / f, perf_stats_.memexports / f,
+-          (perf_stats_.memexport_bytes / 1024.0) / f, perf_stats_.texture_loads / f,
+-          (perf_stats_.shmem_upload_bytes / 1024.0) / f, perf_stats_.awaits / f,
+-          (perf_stats_.fence_wait_us / 1000.0) / f);
++          perf_stats_.readback_resolves / f, perf_stats_.rb_skips / f,
++          perf_stats_.memexports / f, (perf_stats_.memexport_bytes / 1024.0) / f,
++          perf_stats_.texture_loads / f, (perf_stats_.shmem_upload_bytes / 1024.0) / f,
++          perf_stats_.awaits / f, (perf_stats_.fence_wait_us / 1000.0) / f,
++          (perf_stats_.rb_wait_us / 1000.0) / f, (perf_stats_.me_wait_us / 1000.0) / f);
+       perf_stats_ = {};
+       perf_stats_.window_start_ns = now_ns;
+     }

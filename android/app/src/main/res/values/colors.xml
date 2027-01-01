@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Army of Two: The Devil's Cartel Tactical Carbon / Amber / Overkill Palette -->
+    <color name="ao2_bg_obsidian">#0B0D10</color>
+    <color name="ao2_bg_carbon">#12161C</color>
+    <color name="ao2_surface_steel">#1A2029</color>
+    <color name="ao2_surface_elevated">#222A36</color>
+    <color name="ao2_border_steel">#2F3A4A</color>
+    <color name="ao2_border_amber">#8F621A</color>
+
+    <color name="ao2_amber_primary">#F2A92C</color>
+    <color name="ao2_amber_bright">#FFC457</color>
+    <color name="ao2_amber_dark">#B97610</color>
+    <color name="ao2_amber_tint">#29F2A92C</color>
+
+    <color name="ao2_overkill_crimson">#E53232</color>
+    <color name="ao2_overkill_glow">#FF5252</color>
+    <color name="ao2_overkill_dark">#9A1B1B</color>
+    <color name="ao2_overkill_tint">#2EE53232</color>
+
+    <color name="ao2_status_ok">#32D27A</color>
+    <color name="ao2_status_warn">#F5B73B</color>
+    <color name="ao2_status_err">#F2545B</color>
+    <color name="ao2_status_info">#4CA8FF</color>
+
+    <color name="ao2_text_primary">#F3F5F8</color>
+    <color name="ao2_text_secondary">#A4B0C2</color>
+    <color name="ao2_text_muted">#6D7A8E</color>
+    <color name="ao2_text_on_amber">#0C0E11</color>
+
+    <color name="ao2_hud_scrim">#CC0D1015</color>
+</resources>

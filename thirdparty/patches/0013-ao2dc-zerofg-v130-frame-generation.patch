@@ -1,0 +1,1027 @@
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -315,6 +315,26 @@
+           rex-vulkan-headers
+ )
+ 
++set(AO2DC_ZEROFG_DIR "${REXGLUE_ROOT}/../zerofg" CACHE PATH
++    "Optional path to ZeroFG v1.3.0 for Vulkan frame generation")
++if (EXISTS "${AO2DC_ZEROFG_DIR}/CMakeLists.txt")
++  set(ZEROFG_PREBUILT_SHADERS "ON" CACHE STRING "" FORCE)
++  set(ZEROFG_DF_DIRECT_RGBA8 OFF CACHE BOOL "" FORCE)
++  set(ZEROFG_VULKAN_HEADERS_DIR "${REXGLUE_ROOT}/thirdparty/Vulkan-Headers/include" CACHE PATH "" FORCE)
++  add_subdirectory("${AO2DC_ZEROFG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/zerofg" EXCLUDE_FROM_ALL)
++  if (TARGET zerofg)
++    set_target_properties(zerofg PROPERTIES
++      POSITION_INDEPENDENT_CODE ON
++      CXX_VISIBILITY_PRESET hidden
++      VISIBILITY_INLINES_HIDDEN ON
++    )
++    target_compile_options(zerofg PRIVATE -w)
++    target_link_libraries(rexgpu-xenos-vulkan PRIVATE zerofg)
++    target_compile_definitions(rexgpu-xenos-vulkan PRIVATE REX_HAS_ZEROFG=1)
++    message(STATUS "ReXGlue Vulkan: ZeroFG v1.3.0 frame generation enabled")
++  endif ()
++endif ()
++
+ if (REXGLUE_GPU_D3D12)
+   rexglue_add_shaders(
+     rexgpu-xenos-dxbc
+--- a/src/gpu/xenos/host/vulkan/functions/device_1_0.inc
++++ b/src/gpu/xenos/host/vulkan/functions/device_1_0.inc
+@@ -23,6 +23,7 @@
+ REX_VK_FUNCTION(vkCmdClearColorImage)
+ REX_VK_FUNCTION(vkCmdCopyBuffer)
+ REX_VK_FUNCTION(vkCmdCopyBufferToImage)
++REX_VK_FUNCTION(vkCmdCopyImage)
+ REX_VK_FUNCTION(vkCmdCopyImageToBuffer)
+ REX_VK_FUNCTION(vkCmdCopyQueryPoolResults)
+ REX_VK_FUNCTION(vkCmdDispatch)
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+@@ -209,6 +209,9 @@
+       features_khr_portability_subset;
+   auto properties_1_1_subgroup = objects::BuildStructure<VkPhysicalDeviceSubgroupProperties>(
+       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES);
++  auto properties_1_3_subgroup_size_control =
++      objects::BuildStructure<VkPhysicalDeviceSubgroupSizeControlProperties>(
++          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES);
+   VkPhysicalDeviceDriverPropertiesKHR properties_1_2_khr_driver_properties = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+       .pNext = nullptr,
+@@ -255,11 +258,18 @@
+ 
+   const bool subgroup_properties_queried = get_physical_device_properties2_supported &&
+                                            properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0);
++  const bool subgroup_size_control_queried =
++      get_physical_device_properties2_supported &&
++      properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0);
+   if (get_physical_device_properties2_supported) {
+     if (subgroup_properties_queried) {
+       properties_1_1_subgroup.pNext = properties_2.pNext;
+       properties_2.pNext = &properties_1_1_subgroup;
+     }
++    if (subgroup_size_control_queried) {
++      properties_1_3_subgroup_size_control.pNext = properties_2.pNext;
++      properties_2.pNext = &properties_1_3_subgroup_size_control;
++    }
+     if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 2, 0)) {
+       features_1_2.Link(supported_features_2, device_create_info);
+     }
+@@ -517,8 +527,15 @@
+   }
+ 
+   if (subgroup_properties_queried) {
++    device->properties_.subgroupSize = properties_1_1_subgroup.subgroupSize;
+     device->properties_.subgroupSupportedStages = properties_1_1_subgroup.supportedStages;
+     device->properties_.subgroupSupportedOperations = properties_1_1_subgroup.supportedOperations;
++    if (subgroup_size_control_queried) {
++      device->properties_.subgroupMinSize = properties_1_3_subgroup_size_control.minSubgroupSize;
++      device->properties_.subgroupMaxSize = properties_1_3_subgroup_size_control.maxSubgroupSize;
++    }
++    REXUI_DEBUG("* subgroupSize: {} (min {}, max {})", device->properties_.subgroupSize,
++                device->properties_.subgroupMinSize, device->properties_.subgroupMaxSize);
+     REXUI_DEBUG(
+         "* subgroupSupportedStages: {}",
+         vk::to_string(static_cast<vk::ShaderStageFlags>(properties_1_1_subgroup.supportedStages)));
+@@ -583,6 +600,7 @@
+     REX_VK_FEATURE(sparseBinding)
+     REX_VK_FEATURE(sparseResidencyBuffer)
+     REX_VK_FEATURE(variableMultisampleRate)
++    REX_VK_FEATURE(shaderStorageImageExtendedFormats)
+   }
+ 
+   if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 2, 0)) {
+@@ -590,6 +608,7 @@
+       REX_VK_FEATURE_2(features_1_2, samplerMirrorClampToEdge);
+       REX_VK_FEATURE_2(features_1_2, uniformBufferStandardLayout);
+       REX_VK_FEATURE_2(features_1_2, scalarBlockLayout);
++      REX_VK_FEATURE_2(features_1_2, shaderFloat16);
+     }
+   } else {
+     if (creation.ext_1_2_KHR_sampler_mirror_clamp_to_edge) {
+@@ -601,6 +620,7 @@
+     if (with_gpu_emulation) {
+       REX_VK_FEATURE_2(features_1_3, shaderDemoteToHelperInvocation);
+       REX_VK_FEATURE_2(features_1_3, dynamicRendering);
++      REX_VK_FEATURE_2(features_1_3, synchronization2);
+     }
+   } else {
+     if (request.ChainsDynamicRenderingFeatures()) {
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.h
+@@ -122,6 +122,7 @@
+     bool sparseBinding = false;
+     bool sparseResidencyBuffer = false;
+     bool variableMultisampleRate = false;
++    bool shaderStorageImageExtendedFormats = false;
+ 
+     /** Whether RT0 can blend with the SRC1 factors of a second fragment shader output. */
+     bool SupportsDualSourceBlend() const {
+@@ -130,9 +131,17 @@
+ 
+     // Vulkan 1.1 subgroup properties
+ 
++    u32 subgroupSize = 0;
++    u32 subgroupMinSize = 0;
++    u32 subgroupMaxSize = 0;
+     VkShaderStageFlags subgroupSupportedStages = 0;
+     VkSubgroupFeatureFlags subgroupSupportedOperations = 0;
+ 
++    // Vulkan 1.2 / 1.3 optional features used by ZeroFG
++
++    bool shaderFloat16 = false;
++    bool synchronization2 = false;
++
+     // VK_KHR_sampler_mirror_clamp_to_edge (#15, promoted to 1.2)
+ 
+     bool samplerMirrorClampToEdge = false;
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+@@ -18,6 +18,7 @@
+ #include <format>
+ #include <memory>
+ #include <string>
++#include <thread>
+ #include <utility>
+ #include <vector>
+ 
+@@ -29,6 +30,10 @@
+ #include "gpu/xenos/host/vulkan/vulkan_presenter.h"
+ #include "gpu/xenos/host/vulkan/vulkan_objects.h"
+ 
++#ifdef REX_HAS_ZEROFG
++#include <zerofg/zerofg.h>
++#endif
++
+ #if REX_PLATFORM_GNU_LINUX
+ #include <X11/Xlib-xcb.h>
+ #endif
+@@ -106,6 +111,9 @@
+ 
+ VulkanPresenter::~VulkanPresenter() {
+   paint_context_.DestroySwapchainAndVulkanSurface();
++#ifdef REX_HAS_ZEROFG
++  DestroyFrameGenResources();
++#endif
+ #ifdef REXGLUE_ENABLE_PROFILING
+   profile_zones_.Shutdown();
+ #endif
+@@ -548,6 +556,9 @@
+ 
+ void VulkanPresenter::DriverDisconnectPaintingFromSurface() {
+   paint_context_.DestroySwapchainAndVulkanSurface();
++#ifdef REX_HAS_ZEROFG
++  ResetFrameGenHistory();
++#endif
+ }
+ 
+ bool VulkanPresenter::DriverRefreshGuestOutput(
+@@ -585,6 +596,7 @@
+   bool refresher_succeeded = refresher(context);
+   if (refresher_succeeded) {
+     image_instance.ever_successfully_refreshed = true;
++    image_instance.refresh_serial = guest_output_next_refresh_serial_++;
+   }
+   // The refresher may have submitted commands using the image even on failure.
+   image_instance.last_refresher_submission =
+@@ -974,8 +986,7 @@
+   image_create_info.arrayLayers = 1;
+   image_create_info.samples = VK_SAMPLE_COUNT_1_BIT;
+   image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+-  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+-                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
++  image_create_info.usage = usage_;
+   image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+   image_create_info.queueFamilyIndexCount = 0;
+   image_create_info.pQueueFamilyIndices = nullptr;
+@@ -1012,7 +1023,440 @@
+   return true;
+ }
+ 
++#ifdef REX_HAS_ZEROFG
++VulkanPresenter::FrameGenState::FrameGenState() = default;
++VulkanPresenter::FrameGenState::~FrameGenState() = default;
++
++void VulkanPresenter::ResetFrameGenHistory() {
++  fg_.has_prev_real = false;
++  fg_.curr_real_slot = 0;
++  fg_.real_sequence = {0, 0};
++  fg_.last_refresh_serial = 0;
++  fg_.last_real_time = {};
++}
++
++void VulkanPresenter::DestroyFrameGenResources() {
++  const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
++  const VkDevice device = vulkan_device_->GetDevice();
++  if (fg_.interpolator || fg_.real_images[0] || fg_.output_images[0] ||
++      fg_.descriptor_pool != VK_NULL_HANDLE) {
++    paint_context_.submission_tracker.AwaitAllSubmissionsCompletion();
++    const VulkanDevice::Queue::Acquisition queue_acquisition =
++        vulkan_device_->AcquireQueue(vulkan_device_->GetQueueFamilyGraphicsCompute(), 0);
++    dfn.vkQueueWaitIdle(queue_acquisition.GetQueue());
++  }
++  fg_.interpolator.reset();
++  for (auto& img : fg_.real_images) {
++    img.reset();
++  }
++  fg_.real_initialized = {false, false};
++  fg_.real_last_submission = {0, 0};
++  for (auto& img : fg_.output_images) {
++    img.reset();
++  }
++  fg_.output_initialized = {false, false, false};
++  fg_.output_last_submission = {0, 0, 0};
++  if (fg_.descriptor_pool != VK_NULL_HANDLE) {
++    dfn.vkDestroyDescriptorPool(device, fg_.descriptor_pool, nullptr);
++    fg_.descriptor_pool = VK_NULL_HANDLE;
++  }
++  fg_.descriptor_sets.fill(VK_NULL_HANDLE);
++  fg_.active_mode.clear();
++  fg_.active_backend.clear();
++  fg_.width = 0;
++  fg_.height = 0;
++  ResetFrameGenHistory();
++}
++
++bool VulkanPresenter::EnsureFrameGenReady(u32 width, u32 height, const std::string& mode) {
++  if (width < 64 || height < 64 || width > 16384 || height > 16384) {
++    return false;
++  }
++  if (fg_.failed_mode == mode) {
++    return false;
++  }
++  if (fg_.interpolator && fg_.active_mode == mode && fg_.width == width && fg_.height == height) {
++    return true;
++  }
++
++  const VulkanDevice::Properties& props = vulkan_device_->GetProperties();
++  if (props.apiVersion < VK_API_VERSION_1_3 || !props.synchronization2 ||
++      !props.shaderStorageImageExtendedFormats) {
++    REXUI_WARN(
++        "ZeroFG v1.3.0 disabled: device lacks Vulkan 1.3 ({}.{}), synchronization2 ({}), or "
++        "shaderStorageImageExtendedFormats ({})",
++        VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
++        props.synchronization2, props.shaderStorageImageExtendedFormats);
++    fg_.failed_mode = mode;
++    return false;
++  }
++
++  const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
++  const VkDevice device = vulkan_device_->GetDevice();
++  const VulkanInstance* vulkan_instance = vulkan_device_->GetVulkanInstance();
++
++  // Wait for any in-flight ZeroFG submissions before resizing/recreating resources.
++  paint_context_.submission_tracker.AwaitAllSubmissionsCompletion();
++  {
++    const VulkanDevice::Queue::Acquisition queue_acquisition =
++        vulkan_device_->AcquireQueue(vulkan_device_->GetQueueFamilyGraphicsCompute(), 0);
++    dfn.vkQueueWaitIdle(queue_acquisition.GetQueue());
++  }
++
++  // Recreate history & output images only when dimensions change.
++  const bool need_images = (fg_.width != width || fg_.height != height || !fg_.real_images[0] ||
++                            !fg_.output_images[0] || fg_.descriptor_pool == VK_NULL_HANDLE);
++  if (need_images) {
++    for (auto& img : fg_.real_images) {
++      img.reset();
++    }
++    fg_.real_initialized = {false, false};
++    fg_.real_last_submission = {0, 0};
++    for (auto& img : fg_.output_images) {
++      img.reset();
++    }
++    fg_.output_initialized = {false, false, false};
++    fg_.output_last_submission = {0, 0, 0};
++
++    constexpr VkImageUsageFlags kRealHistoryUsage =
++        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++    constexpr VkImageUsageFlags kGeneratedOutputUsage =
++        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++
++    for (u32 i = 0; i < 2; ++i) {
++      fg_.real_images[i] =
++          GuestOutputImage::Create(vulkan_device_, width, height, kRealHistoryUsage);
++      if (!fg_.real_images[i]) {
++        REXUI_ERROR("ZeroFG: failed to allocate real history image {} ({}x{})", i, width, height);
++        DestroyFrameGenResources();
++        fg_.failed_mode = mode;
++        return false;
++      }
++    }
++    for (u32 i = 0; i < FrameGenState::kMaxGeneratedSlots; ++i) {
++      fg_.output_images[i] =
++          GuestOutputImage::Create(vulkan_device_, width, height, kGeneratedOutputUsage);
++      if (!fg_.output_images[i]) {
++        REXUI_ERROR("ZeroFG: failed to allocate output image {} ({}x{})", i, width, height);
++        DestroyFrameGenResources();
++        fg_.failed_mode = mode;
++        return false;
++      }
++    }
++
++    if (fg_.descriptor_pool == VK_NULL_HANDLE) {
++      VkDescriptorPoolSize pool_sizes[2];
++      pool_sizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
++      pool_sizes[0].descriptorCount = FrameGenState::kMaxGeneratedSlots;
++      pool_sizes[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
++      pool_sizes[1].descriptorCount = FrameGenState::kMaxGeneratedSlots;
++      VkDescriptorPoolCreateInfo pool_ci = {};
++      pool_ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
++      pool_ci.maxSets = FrameGenState::kMaxGeneratedSlots;
++      pool_ci.poolSizeCount = 2;
++      pool_ci.pPoolSizes = pool_sizes;
++      if (dfn.vkCreateDescriptorPool(device, &pool_ci, nullptr, &fg_.descriptor_pool) !=
++          VK_SUCCESS) {
++        REXUI_ERROR("ZeroFG: failed to create descriptor pool");
++        DestroyFrameGenResources();
++        fg_.failed_mode = mode;
++        return false;
++      }
++      VkDescriptorSetLayout layouts[FrameGenState::kMaxGeneratedSlots];
++      std::fill(layouts, layouts + FrameGenState::kMaxGeneratedSlots,
++                guest_output_paint_image_descriptor_set_layout_);
++      VkDescriptorSetAllocateInfo alloc_info = {};
++      alloc_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
++      alloc_info.descriptorPool = fg_.descriptor_pool;
++      alloc_info.descriptorSetCount = FrameGenState::kMaxGeneratedSlots;
++      alloc_info.pSetLayouts = layouts;
++      if (dfn.vkAllocateDescriptorSets(device, &alloc_info, fg_.descriptor_sets.data()) !=
++          VK_SUCCESS) {
++        REXUI_ERROR("ZeroFG: failed to allocate descriptor sets");
++        DestroyFrameGenResources();
++        fg_.failed_mode = mode;
++        return false;
++      }
++    }
++
++    for (u32 i = 0; i < FrameGenState::kMaxGeneratedSlots; ++i) {
++      VkDescriptorImageInfo img_info = {};
++      img_info.imageView = fg_.output_images[i]->GetView();
++      img_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++      VkWriteDescriptorSet write = {};
++      write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++      write.dstSet = fg_.descriptor_sets[i];
++      write.dstBinding = 0;
++      write.descriptorCount = 1;
++      write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
++      write.pImageInfo = &img_info;
++      dfn.vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
++    }
++
++    fg_.width = width;
++    fg_.height = height;
++    ResetFrameGenHistory();
++  }
++
++  // Recreate the interpolator if the mode changed or it hasn't been created yet.
++  if (!fg_.interpolator || fg_.active_mode != mode) {
++    fg_.interpolator.reset();
++
++    const bool is_mali = props.vendorID == 0x13B5u;
++    const std::string dev_name(props.deviceName);
++    const std::string drv_name(props.driverName);
++    const std::string drv_info(props.driverInfo);
++    const auto has_ci = [](const std::string& hay, const char* needle) {
++      return hay.find(needle) != std::string::npos;
++    };
++    const bool is_turnip = has_ci(dev_name, "Turnip") || has_ci(dev_name, "turnip") ||
++                           has_ci(dev_name, "Freedreno") || has_ci(dev_name, "Purple") ||
++                           has_ci(drv_name, "turnip") || has_ci(drv_name, "Purple") ||
++                           has_ci(drv_info, "Mesa");
++    // Prefer kCompat on Mali and proprietary Qualcomm Adreno drivers to avoid subgroup flicker.
++    const bool force_compat =
++        (mode == "compat") || is_mali || (props.vendorID == 0x5143u && !is_turnip);
++
++    auto try_create_and_resize = [&](zerofg::Backend backend, const char* backend_name) -> bool {
++      zerofg::CreateInfo ci;
++      ci.vulkan.instance = vulkan_instance->GetInstance();
++      ci.vulkan.physical_device = vulkan_device_->GetPhysicalDevice();
++      ci.vulkan.device = device;
++      ci.vulkan.get_instance_proc_addr = vulkan_instance->GetFunctions().vkGetInstanceProcAddr;
++      ci.mode = zerofg::Mode::kReallyZero;
++      ci.backend = backend;
++      ci.frame_context_count = 5;  // >= N + 1 for up to 4x MFG
++      ci.capabilities.effective_api_version = props.apiVersion;
++      ci.capabilities.synchronization2_enabled = props.synchronization2;
++      ci.capabilities.shader_storage_image_extended_formats_enabled =
++          props.shaderStorageImageExtendedFormats;
++      ci.capabilities.shader_float16_supported = props.shaderFloat16;
++      ci.capabilities.shader_float16_enabled = props.shaderFloat16;
++      ci.capabilities.subgroup_size = props.subgroupSize;
++      ci.capabilities.subgroup_min_size = props.subgroupMinSize;
++      ci.capabilities.subgroup_max_size = props.subgroupMaxSize;
++      ci.capabilities.subgroup_supported_stages = props.subgroupSupportedStages;
++      ci.capabilities.subgroup_supported_operations = props.subgroupSupportedOperations;
++
++      zerofg::Status status = zerofg::Status::kSuccess;
++      auto interp = zerofg::Interpolator::Create(ci, &status);
++      if (!interp || status != zerofg::Status::kSuccess) {
++        REXUI_WARN("ZeroFG v1.3.0 Create(backend={}) failed with status {}", backend_name,
++                   static_cast<int>(status));
++        return false;
++      }
++      status = interp->Resize(width, height, kGuestOutputFormat, kGuestOutputFormat);
++      if (status != zerofg::Status::kSuccess) {
++        REXUI_WARN("ZeroFG v1.3.0 Resize({}x{}, backend={}) failed with status {}", width, height,
++                   backend_name, static_cast<int>(status));
++        return false;
++      }
++      fg_.interpolator = std::move(interp);
++      fg_.active_backend = backend_name;
++      return true;
++    };
++
++    bool ok = false;
++    if (!force_compat) {
++      ok = try_create_and_resize(zerofg::Backend::kAuto, "auto");
++    }
++    if (!ok) {
++      ok = try_create_and_resize(zerofg::Backend::kCompat, "compat");
++    }
++    if (!ok) {
++      DestroyFrameGenResources();
++      fg_.failed_mode = mode;
++      return false;
++    }
++
++    fg_.active_mode = mode;
++    fg_.failed_mode.clear();
++    ResetFrameGenHistory();
++    REXUI_INFO(
++        "ZeroFG v1.3.0 ready: mode='{}', backend='{}', {}x{}, fmt=A2B10G10R10_UNORM, gpu='{}', "
++        "fp16={}, sg={}",
++        fg_.active_mode, fg_.active_backend, width, height, props.deviceName, props.shaderFloat16,
++        props.subgroupSize);
++    return true;
++  }
++
++  // Same mode, dimensions changed: resize the existing interpolator (with compat retry).
++  zerofg::Status status =
++      fg_.interpolator->Resize(width, height, kGuestOutputFormat, kGuestOutputFormat);
++  if (status != zerofg::Status::kSuccess) {
++    REXUI_WARN("ZeroFG v1.3.0 Resize({}x{}) failed ({}); retrying with Backend::kCompat", width,
++               height, static_cast<int>(status));
++    fg_.interpolator.reset();
++    fg_.active_mode.clear();
++    return EnsureFrameGenReady(width, height, "compat");
++  }
++  ResetFrameGenHistory();
++  return true;
++}
++#endif
++
+ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_drawers) {
++  GuestOutputProperties guest_output_properties;
++  GuestOutputPaintConfig guest_output_paint_config;
++  std::shared_ptr<GuestOutputImage> guest_output_image;
++  u64 guest_refresh_serial = 0;
++  {
++    u32 guest_output_mailbox_index;
++    std::unique_lock<std::mutex> guest_output_consumer_lock(ConsumeGuestOutput(
++        guest_output_mailbox_index, &guest_output_properties, &guest_output_paint_config));
++    if (guest_output_mailbox_index != UINT32_MAX) {
++      REX_ASSERT(guest_output_images_[guest_output_mailbox_index].ever_successfully_refreshed);
++      guest_output_image = guest_output_images_[guest_output_mailbox_index].image;
++      guest_refresh_serial = guest_output_images_[guest_output_mailbox_index].refresh_serial;
++    }
++    // Holding the reference makes leaving the consumer critical section safe.
++  }
++
++#ifdef REX_HAS_ZEROFG
++  const std::string fg_mode = settings_.frame_gen_mode.Get();
++  const bool fg_requested = (fg_mode == "reallyzero" || fg_mode == "compat");
++  if (!fg_requested) {
++    if (fg_.interpolator || fg_.descriptor_pool != VK_NULL_HANDLE) {
++      DestroyFrameGenResources();
++    }
++    fg_.failed_mode.clear();
++  } else if (guest_output_image) {
++    const u32 width = guest_output_image->GetExtent().width;
++    const u32 height = guest_output_image->GetExtent().height;
++    const i32 max_height = settings_.frame_gen_max_height.Get();
++    const bool size_allowed = (max_height <= 0 || static_cast<i32>(height) <= max_height);
++    if (size_allowed && EnsureFrameGenReady(width, height, fg_mode)) {
++      if (guest_refresh_serial != 0 && guest_refresh_serial != fg_.last_refresh_serial) {
++        const auto now = std::chrono::steady_clock::now();
++        if (fg_.last_real_time.time_since_epoch().count() != 0) {
++          const f64 dt_us = std::chrono::duration<f64, std::micro>(now - fg_.last_real_time).count();
++          // Reset history after a long pause / loading screen so we never blend stale scenes.
++          if (dt_us > 300000.0) {
++            ResetFrameGenHistory();
++          } else if (dt_us >= 8000.0 && dt_us <= 120000.0) {
++            fg_.smoothed_real_period_us = fg_.smoothed_real_period_us * 0.8 + dt_us * 0.2;
++          }
++        }
++        fg_.last_real_time = now;
++
++        const u32 factor =
++            static_cast<u32>(std::clamp(settings_.frame_gen_factor.Get(), 2, 4));
++        const u32 gen_count = factor - 1;
++
++        if (!fg_.has_prev_real) {
++          const u32 first_slot = 0;
++          paint_context_.submission_tracker.AwaitSubmissionCompletion(
++              fg_.real_last_submission[first_slot]);
++          FrameGenParams params;
++          params.copy_real_to_history = true;
++          params.copy_real_slot = first_slot;
++          const PaintResult res =
++              PaintSingleFrame(execute_ui_drawers, guest_output_image, guest_output_properties,
++                               guest_output_paint_config, &params);
++          if (res == PaintResult::kPresented || res == PaintResult::kPresentedSuboptimal) {
++            fg_.real_sequence[first_slot] = fg_.next_sequence++;
++            fg_.curr_real_slot = first_slot;
++            fg_.has_prev_real = true;
++            fg_.last_refresh_serial = guest_refresh_serial;
++            fg_.stat_real_frames++;
++          }
++          return res;
++        }
++
++        const u32 prev_slot = fg_.curr_real_slot;
++        const u32 curr_slot = 1u - prev_slot;
++        const u64 prev_seq = fg_.real_sequence[prev_slot];
++        const u64 curr_seq = fg_.next_sequence;
++
++        // Wait for any previous submission still touching the target history or output slots.
++        paint_context_.submission_tracker.AwaitSubmissionCompletion(
++            fg_.real_last_submission[curr_slot]);
++        for (u32 s = 0; s < gen_count; ++s) {
++          paint_context_.submission_tracker.AwaitSubmissionCompletion(
++              fg_.output_last_submission[s]);
++        }
++
++        const f64 step_us =
++            std::clamp(fg_.smoothed_real_period_us / static_cast<f64>(factor) - 1500.0, 0.0,
++                       50000.0);
++
++        for (u32 k = 1; k <= gen_count; ++k) {
++          const auto gen_start = std::chrono::steady_clock::now();
++          FrameGenParams params;
++          params.copy_real_to_history = (k == 1);
++          params.copy_real_slot = curr_slot;
++          params.gen_slot = k - 1;
++          params.prev_real_slot = prev_slot;
++          params.curr_real_slot = curr_slot;
++          params.prev_sequence = prev_seq;
++          params.curr_sequence = curr_seq;
++          params.phase = static_cast<f32>(k) / static_cast<f32>(factor);
++
++          const PaintResult gen_res =
++              PaintSingleFrame(execute_ui_drawers, guest_output_image, guest_output_properties,
++                               guest_output_paint_config, &params);
++          if (gen_res != PaintResult::kPresented && gen_res != PaintResult::kPresentedSuboptimal) {
++            return gen_res;
++          }
++          fg_.stat_generated_frames++;
++
++          if (step_us > 1500.0) {
++            const f64 elapsed_us =
++                std::chrono::duration<f64, std::micro>(std::chrono::steady_clock::now() - gen_start)
++                    .count();
++            const f64 remain_us = step_us - elapsed_us;
++            if (remain_us > 500.0) {
++              std::this_thread::sleep_for(
++                  std::chrono::microseconds(static_cast<i64>(std::min(remain_us, 40000.0))));
++            }
++          }
++        }
++
++        const PaintResult real_res = PaintSingleFrame(
++            execute_ui_drawers, guest_output_image, guest_output_properties,
++            guest_output_paint_config, nullptr);
++        if (real_res == PaintResult::kPresented || real_res == PaintResult::kPresentedSuboptimal) {
++          fg_.real_sequence[curr_slot] = curr_seq;
++          fg_.next_sequence = curr_seq + 1;
++          fg_.curr_real_slot = curr_slot;
++          fg_.last_refresh_serial = guest_refresh_serial;
++          fg_.stat_real_frames++;
++
++          const auto stat_now = std::chrono::steady_clock::now();
++          if (fg_.last_stat_log_time.time_since_epoch().count() == 0) {
++            fg_.last_stat_log_time = stat_now;
++          } else {
++            const f64 stat_s =
++                std::chrono::duration<f64>(stat_now - fg_.last_stat_log_time).count();
++            if (stat_s >= 5.0) {
++              const f64 real_fps = static_cast<f64>(fg_.stat_real_frames) / stat_s;
++              const f64 out_fps =
++                  static_cast<f64>(fg_.stat_real_frames + fg_.stat_generated_frames) / stat_s;
++              REXUI_INFO(
++                  "ZeroFG v1.3.0 ({}x, backend={}): real={:.1f} fps -> out={:.1f} fps "
++                  "(period={:.1f}ms, {}x{})",
++                  factor, fg_.active_backend, real_fps, out_fps,
++                  fg_.smoothed_real_period_us / 1000.0, fg_.width, fg_.height);
++              fg_.stat_real_frames = 0;
++              fg_.stat_generated_frames = 0;
++              fg_.last_stat_log_time = stat_now;
++            }
++          }
++        }
++        return real_res;
++      }
++    }
++  }
++#endif
++
++  return PaintSingleFrame(execute_ui_drawers, guest_output_image, guest_output_properties,
++                          guest_output_paint_config, nullptr);
++}
++
++Presenter::PaintResult VulkanPresenter::PaintSingleFrame(
++    bool execute_ui_drawers, const std::shared_ptr<GuestOutputImage>& guest_output_image,
++    const GuestOutputProperties& guest_output_properties,
++    const GuestOutputPaintConfig& guest_output_paint_config, const FrameGenParams* fg_params) {
+   u64 current_paint_submission_index = paint_context_.submission_tracker.GetCurrentSubmission();
+   u64 paint_submission_count = static_cast<u64>(paint_context_.submissions.size());
+   if (current_paint_submission_index >= paint_submission_count) {
+@@ -1112,20 +1556,126 @@
+   }
+ 
+   bool swapchain_image_pass_begun = false;
++  bool use_fg_generated_descriptor = false;
++  u32 fg_active_gen_slot = UINT32_MAX;
++#ifdef REX_HAS_ZEROFG
++  if (fg_params && guest_output_image && fg_.interpolator) {
++    const auto make_barrier = [](VkImage img, VkImageLayout old_layout, VkImageLayout new_layout,
++                                 VkAccessFlags src_access, VkAccessFlags dst_access) {
++      VkImageMemoryBarrier b = {};
++      b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++      b.srcAccessMask = src_access;
++      b.dstAccessMask = dst_access;
++      b.oldLayout = old_layout;
++      b.newLayout = new_layout;
++      b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++      b.image = img;
++      b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++      b.subresourceRange.baseMipLevel = 0;
++      b.subresourceRange.levelCount = 1;
++      b.subresourceRange.baseArrayLayer = 0;
++      b.subresourceRange.layerCount = 1;
++      return b;
++    };
++
++    if (fg_params->copy_real_to_history) {
++      const u32 dst_slot = fg_params->copy_real_slot;
++      GuestOutputImage& dst = *fg_.real_images[dst_slot];
++      const VkImageLayout dst_old = fg_.real_initialized[dst_slot]
++                                        ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
++                                        : VK_IMAGE_LAYOUT_UNDEFINED;
++      VkImageMemoryBarrier pre[2] = {
++          make_barrier(guest_output_image->GetImage(), kGuestOutputInternalLayout,
++                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
++                       VK_ACCESS_TRANSFER_READ_BIT),
++          make_barrier(dst.GetImage(), dst_old, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
++                       VK_ACCESS_TRANSFER_WRITE_BIT),
++      };
++      dfn.vkCmdPipelineBarrier(
++          draw_command_buffer,
++          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++          VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
++
++      VkImageCopy region = {};
++      region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++      region.srcSubresource.layerCount = 1;
++      region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++      region.dstSubresource.layerCount = 1;
++      region.extent = {dst.GetExtent().width, dst.GetExtent().height, 1};
++      dfn.vkCmdCopyImage(draw_command_buffer, guest_output_image->GetImage(),
++                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.GetImage(),
++                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++
++      VkImageMemoryBarrier post[2] = {
++          make_barrier(guest_output_image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                       kGuestOutputInternalLayout, VK_ACCESS_TRANSFER_READ_BIT,
++                       VK_ACCESS_SHADER_READ_BIT),
++          make_barrier(dst.GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
++                       VK_ACCESS_SHADER_READ_BIT),
++      };
++      dfn.vkCmdPipelineBarrier(
++          draw_command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
++          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
++          nullptr, 0, nullptr, 2, post);
++    }
++
++    if (fg_params->gen_slot != UINT32_MAX) {
++      const u32 out_slot = fg_params->gen_slot;
++      GuestOutputImage& prev_img = *fg_.real_images[fg_params->prev_real_slot];
++      GuestOutputImage& curr_img = *fg_.real_images[fg_params->curr_real_slot];
++      GuestOutputImage& out_img = *fg_.output_images[out_slot];
++
++      if (!fg_.output_initialized[out_slot]) {
++        VkImageMemoryBarrier init_b =
++            make_barrier(out_img.GetImage(), VK_IMAGE_LAYOUT_UNDEFINED,
++                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, VK_ACCESS_SHADER_READ_BIT);
++        dfn.vkCmdPipelineBarrier(draw_command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
++                                 &init_b);
++      }
+ 
+-  GuestOutputProperties guest_output_properties;
+-  GuestOutputPaintConfig guest_output_paint_config;
+-  std::shared_ptr<GuestOutputImage> guest_output_image;
+-  {
+-    u32 guest_output_mailbox_index;
+-    std::unique_lock<std::mutex> guest_output_consumer_lock(ConsumeGuestOutput(
+-        guest_output_mailbox_index, &guest_output_properties, &guest_output_paint_config));
+-    if (guest_output_mailbox_index != UINT32_MAX) {
+-      REX_ASSERT(guest_output_images_[guest_output_mailbox_index].ever_successfully_refreshed);
+-      guest_output_image = guest_output_images_[guest_output_mailbox_index].image;
++      const auto wrap_zfg = [](const GuestOutputImage& img, u64 seq) {
++        zerofg::Image z;
++        z.image = img.GetImage();
++        z.view = img.GetView();
++        z.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++        z.format = kGuestOutputFormat;
++        z.width = img.GetExtent().width;
++        z.height = img.GetExtent().height;
++        z.usage = img.GetUsage();
++        z.tiling = VK_IMAGE_TILING_OPTIMAL;
++        z.create_flags = 0;
++        z.view_type = VK_IMAGE_VIEW_TYPE_2D;
++        z.creation_facts_known = true;
++        z.sequence = seq;
++        return z;
++      };
++
++      const zerofg::Image z_prev = wrap_zfg(prev_img, fg_params->prev_sequence);
++      const zerofg::Image z_curr = wrap_zfg(curr_img, fg_params->curr_sequence);
++      const zerofg::Image z_out = wrap_zfg(out_img, 0);
++
++      const zerofg::Status z_status = fg_.interpolator->Interpolate(
++          draw_command_buffer, out_slot, z_prev, z_curr, fg_params->phase, z_out);
++      if (z_status == zerofg::Status::kSuccess) {
++        VkImageMemoryBarrier read_b = make_barrier(
++            out_img.GetImage(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT,
++            VK_ACCESS_SHADER_READ_BIT);
++        dfn.vkCmdPipelineBarrier(draw_command_buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
++                                 1, &read_b);
++        use_fg_generated_descriptor = true;
++        fg_active_gen_slot = out_slot;
++      } else {
++        REXUI_WARN("ZeroFG Interpolate(phase={:.2f}) returned status {}; showing real frame",
++                   fg_params->phase, static_cast<int>(z_status));
++      }
+     }
+-    // Holding the reference makes leaving the consumer critical section safe.
+   }
++#endif
+ 
+   if (guest_output_image) {
+     VkExtent2D max_framebuffer_extent =
+@@ -1137,6 +1687,7 @@
+     if (guest_output_flow.has_effect) {
+       REX_PROFILE_GPU_SCOPE(profile_zones_, "Guest output");
+       size_t guest_output_image_paint_ref_index = SIZE_MAX;
++      if (!use_fg_generated_descriptor) {
+       size_t guest_output_image_paint_ref_new_index = SIZE_MAX;
+       for (size_t i = 0; i < paint_context_.guest_output_image_paint_refs.size(); ++i) {
+         const std::pair<u64, std::shared_ptr<GuestOutputImage>>& guest_output_image_paint_ref =
+@@ -1189,6 +1740,7 @@
+         guest_output_image_descriptor_write.pTexelBufferView = nullptr;
+         dfn.vkUpdateDescriptorSets(device, 1, &guest_output_image_descriptor_write, 0, nullptr);
+       }
++      }
+ 
+       {
+         GuestOutputPaintEffect swapchain_effect = guest_output_flow.effect;
+@@ -1217,9 +1769,11 @@
+       }
+ 
+       if (guest_output_flow.has_effect) {
+-        paint_context_.guest_output_image_paint_refs[guest_output_image_paint_ref_index].first =
+-            current_paint_submission_index;
+-        paint_context_.guest_output_image_paint_last_submission = current_paint_submission_index;
++        if (!use_fg_generated_descriptor) {
++          paint_context_.guest_output_image_paint_refs[guest_output_image_paint_ref_index].first =
++              current_paint_submission_index;
++          paint_context_.guest_output_image_paint_last_submission = current_paint_submission_index;
++        }
+         VkViewport guest_output_viewport;
+         guest_output_viewport.x = 0.0f;
+         guest_output_viewport.y = 0.0f;
+@@ -1273,14 +1827,23 @@
+         VkPipelineLayout guest_output_paint_pipeline_layout =
+             guest_output_paint_pipeline_layouts_[guest_output_paint_pipeline_layout_index];
+ 
+-        PaintContext::GuestOutputDescriptorSet effect_src_descriptor_set =
+-            static_cast<PaintContext::GuestOutputDescriptorSet>(
+-                PaintContext::kGuestOutputDescriptorSetGuestOutput0Sampled +
+-                guest_output_image_paint_ref_index);
+-        dfn.vkCmdBindDescriptorSets(
+-            draw_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-            guest_output_paint_pipeline_layout, 0, 1,
+-            &paint_context_.guest_output_descriptor_sets[effect_src_descriptor_set], 0, nullptr);
++        VkDescriptorSet src_descriptor_set = VK_NULL_HANDLE;
++#ifdef REX_HAS_ZEROFG
++        if (use_fg_generated_descriptor) {
++          src_descriptor_set = fg_.descriptor_sets[fg_active_gen_slot];
++        } else
++#endif
++        {
++          PaintContext::GuestOutputDescriptorSet effect_src_descriptor_set =
++              static_cast<PaintContext::GuestOutputDescriptorSet>(
++                  PaintContext::kGuestOutputDescriptorSetGuestOutput0Sampled +
++                  guest_output_image_paint_ref_index);
++          src_descriptor_set =
++              paint_context_.guest_output_descriptor_sets[effect_src_descriptor_set];
++        }
++        dfn.vkCmdBindDescriptorSets(draw_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
++                                    guest_output_paint_pipeline_layout, 0, 1, &src_descriptor_set,
++                                    0, nullptr);
+ 
+         GuestOutputPaintRectangleConstants effect_rect_constants;
+         f32 effect_x_to_ndc = 2.0f / guest_output_viewport.width;
+@@ -1450,6 +2013,20 @@
+       // An acquired image stays acquired, so request a new swapchain, not kNotPresented.
+       return PaintResult::kNotPresentedConnectionOutdated;
+     }
++#ifdef REX_HAS_ZEROFG
++    if (fg_params) {
++      if (fg_params->copy_real_to_history) {
++        fg_.real_initialized[fg_params->copy_real_slot] = true;
++        fg_.real_last_submission[fg_params->copy_real_slot] = current_paint_submission_index;
++      }
++      if (fg_active_gen_slot != UINT32_MAX) {
++        fg_.output_initialized[fg_active_gen_slot] = true;
++        fg_.output_last_submission[fg_active_gen_slot] = current_paint_submission_index;
++        fg_.real_last_submission[fg_params->prev_real_slot] = current_paint_submission_index;
++        fg_.real_last_submission[fg_params->curr_real_slot] = current_paint_submission_index;
++      }
++    }
++#endif
+   }
+ 
+   VkPresentInfoKHR present_info;
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.h
+@@ -13,9 +13,11 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+ #include <memory>
++#include <string>
+ #include <utility>
+ #include <vector>
+ 
+@@ -30,6 +32,12 @@
+ #include "gpu/xenos/host/vulkan/vulkan_submission_tracker.h"
+ #include "gpu/xenos/host/vulkan/ui_sampler.h"
+ 
++#ifdef REX_HAS_ZEROFG
++namespace zerofg {
++class Interpolator;
++}  // namespace zerofg
++#endif
++
+ namespace rex {
+ namespace gpu {
+ namespace vulkan {
+@@ -175,17 +183,21 @@
+ 
+    public:
+     GuestOutputImage(Key, const VulkanDevice* const vulkan_device, const u32 width,
+-                     const u32 height)
+-        : vulkan_device_(vulkan_device) {
++                     const u32 height, const VkImageUsageFlags usage)
++        : vulkan_device_(vulkan_device), usage_(usage) {
+       extent_.width = width;
+       extent_.height = height;
+     }
+ 
+-    static std::unique_ptr<GuestOutputImage> Create(const VulkanDevice* const vulkan_device,
+-                                                    const u32 width, const u32 height) {
++    static std::unique_ptr<GuestOutputImage> Create(
++        const VulkanDevice* const vulkan_device, const u32 width, const u32 height,
++        const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
++                                        VK_IMAGE_USAGE_SAMPLED_BIT |
++                                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
++                                        VK_IMAGE_USAGE_STORAGE_BIT) {
+       REX_ASSERT(width != 0);
+       REX_ASSERT(height != 0);
+-      auto image = std::make_unique<GuestOutputImage>(Key{}, vulkan_device, width, height);
++      auto image = std::make_unique<GuestOutputImage>(Key{}, vulkan_device, width, height, usage);
+       if (!image->Initialize()) {
+         return nullptr;
+       }
+@@ -195,6 +207,7 @@
+     ~GuestOutputImage();
+ 
+     const VkExtent2D& GetExtent() const { return extent_; }
++    VkImageUsageFlags GetUsage() const { return usage_; }
+ 
+     VkImage GetImage() const { return image_; }
+     VkDeviceMemory GetMemory() const { return memory_; }
+@@ -206,6 +219,7 @@
+     const VulkanDevice* vulkan_device_;
+ 
+     VkExtent2D extent_;
++    VkImageUsageFlags usage_ = 0;
+     VkImage image_ = VK_NULL_HANDLE;
+     VkDeviceMemory memory_ = VK_NULL_HANDLE;
+     VkImageView view_ = VK_NULL_HANDLE;
+@@ -215,6 +229,7 @@
+     /** Refresher side reference. Painting holds its own so destruction waits for the GPU. */
+     std::shared_ptr<GuestOutputImage> image;
+     u64 version = UINT64_MAX;
++    u64 refresh_serial = 0;
+     u64 last_refresher_submission = 0;
+     /** True once the refresher has refreshed this image. */
+     bool ever_successfully_refreshed = false;
+@@ -222,6 +237,7 @@
+     void SetToNewImage(const std::shared_ptr<GuestOutputImage>& new_image, u64 new_version) {
+       image = new_image;
+       version = new_version;
++      refresh_serial = 0;
+       last_refresher_submission = 0;
+       ever_successfully_refreshed = false;
+     }
+@@ -426,8 +442,64 @@
+   std::array<VkShaderModule, static_cast<size_t>(GuestOutputPaintEffect::kCount)>
+       guest_output_paint_fs_ = {};
+ 
++  struct FrameGenParams {
++    bool copy_real_to_history = false;
++    u32 copy_real_slot = 0;
++    u32 gen_slot = UINT32_MAX;
++    u32 prev_real_slot = 0;
++    u32 curr_real_slot = 0;
++    u64 prev_sequence = 0;
++    u64 curr_sequence = 0;
++    f32 phase = 0.5f;
++  };
++
++  PaintResult PaintSingleFrame(bool execute_ui_drawers,
++                               const std::shared_ptr<GuestOutputImage>& guest_output_image,
++                               const GuestOutputProperties& guest_output_properties,
++                               const GuestOutputPaintConfig& guest_output_paint_config,
++                               const FrameGenParams* fg_params);
++
++#ifdef REX_HAS_ZEROFG
++  struct FrameGenState {
++    FrameGenState();
++    ~FrameGenState();
++    static constexpr u32 kMaxGeneratedSlots = 3;
++    std::unique_ptr<zerofg::Interpolator> interpolator;
++    std::string active_mode;
++    std::string active_backend;
++    std::string failed_mode;
++    u32 width = 0;
++    u32 height = 0;
++    std::array<std::unique_ptr<GuestOutputImage>, 2> real_images;
++    std::array<bool, 2> real_initialized = {false, false};
++    std::array<u64, 2> real_last_submission = {0, 0};
++    std::array<u64, 2> real_sequence = {0, 0};
++    u32 curr_real_slot = 0;
++    bool has_prev_real = false;
++    std::array<std::unique_ptr<GuestOutputImage>, kMaxGeneratedSlots> output_images;
++    std::array<bool, kMaxGeneratedSlots> output_initialized = {false, false, false};
++    std::array<u64, kMaxGeneratedSlots> output_last_submission = {0, 0, 0};
++    VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
++    std::array<VkDescriptorSet, kMaxGeneratedSlots> descriptor_sets = {};
++    u64 last_refresh_serial = 0;
++    u64 next_sequence = 1;
++    std::chrono::steady_clock::time_point last_real_time{};
++    f64 smoothed_real_period_us = 33333.0;
++    u64 stat_real_frames = 0;
++    u64 stat_generated_frames = 0;
++    std::chrono::steady_clock::time_point last_stat_log_time{};
++  };
++
++  bool EnsureFrameGenReady(u32 width, u32 height, const std::string& mode);
++  void ResetFrameGenHistory();
++  void DestroyFrameGenResources();
++
++  FrameGenState fg_;
++#endif
++
+   /** Increases whenever a new guest output image is initialized, as a reused handle may differ. */
+   u64 guest_output_image_next_version_ = 0;
++  u64 guest_output_next_refresh_serial_ = 1;
+   std::array<GuestOutputImageInstance, kGuestOutputMailboxSize> guest_output_images_;
+   VulkanSubmissionTracker guest_output_image_refresher_submission_tracker_;
+ 
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -49,6 +49,13 @@
+   REX_SETTING(bool, adrenotools_turbo, false,
+               "Request Qualcomm KGSL GPU turbo clocks via libadrenotools and re-assert after "
+               "focus loss/pauses");
++  REX_SETTING(std::string, frame_gen_mode, "off",
++              "ZeroFG v1.3.0 frame generation mode: off, reallyzero (auto fast/compat), compat",
++              Allowed("", "off", "reallyzero", "compat"));
++  REX_SETTING(i32, frame_gen_factor, 2,
++              "ZeroFG frame generation multiplier (2 = 2x, 3 = 3x, 4 = 4x)", Range{2, 4});
++  REX_SETTING(i32, frame_gen_max_height, 1080,
++              "Maximum guest output height eligible for ZeroFG (0 = unlimited)", Range{0, 2160});
+   REX_SETTING(bool, dynamic_rendering, true,
+               "Use VK_KHR_dynamic_rendering when the device supports it, render passes otherwise");
+   REX_SETTING(i32, pipeline_creation_threads, -1,

@@ -1,0 +1,45 @@
+diff --git a/src/codegen/tool_runtime.cpp b/src/codegen/tool_runtime.cpp
+index 60f007c..0ac47ed 100644
+--- a/src/codegen/tool_runtime.cpp
++++ b/src/codegen/tool_runtime.cpp
+@@ -1,5 +1,6 @@
+ #include "tool_runtime.h"
+ 
++#include <cstdlib>
+ #include <initializer_list>
+ #include <string>
+ #include <utility>
+@@ -112,8 +113,13 @@ Result<ToolRuntime> ToolApp::Open(const std::filesystem::path& game_root, std::s
+   auto runtime = std::make_unique<rex::kernel::TitleRuntime>();
+   rex::kernel::TitlePaths& title = runtime->GetTitlePaths();
+   // Back as they were when the runtime ends, or now when the open fails.
+-  ScopeGuard restore_paths = KeepSettings({&title.game_root, &title.entry, &title.imports});
++  ScopeGuard restore_paths =
++      KeepSettings({&title.game_root, &title.update_root, &title.entry, &title.imports});
+   REX_TRY_VOID(title.game_root.Set(game_root));
++  if (const char* update_env = std::getenv("REX_UPDATE_DATA_ROOT");
++      update_env != nullptr && update_env[0] != '\0') {
++    REX_TRY_VOID(title.update_root.Set(std::filesystem::path(update_env)));
++  }
+   std::string joined;
+   for (const std::string& file : imports) {
+     joined += joined.empty() ? file : "|" + file;
+diff --git a/src/kernel/user_module.cpp b/src/kernel/user_module.cpp
+index 8f6a37d..18c10fc 100644
+--- a/src/kernel/user_module.cpp
++++ b/src/kernel/user_module.cpp
+@@ -138,7 +138,13 @@ X_STATUS ModuleObject::LoadFromFile(TitleRuntime& owning_runtime, std::string_vi
+     return result;
+   }
+ 
+-  if (auto patch_entry = fs->Stat(path + "p")) {
++  auto patch_entry = fs->Stat(path + "p");
++  if (!patch_entry && fs->Stat("update:\\")) {
++    const auto slash = path.find_last_of("\\/");
++    const std::string base_name = slash == std::string::npos ? path : path.substr(slash + 1);
++    patch_entry = fs->Stat("update:\\" + base_name + "p");
++  }
++  if (patch_entry) {
+     auto patch_path = patch_entry->absolute_path;
+ 
+     REXSYS_DEBUG("Loading XEX patch from {}", patch_path);

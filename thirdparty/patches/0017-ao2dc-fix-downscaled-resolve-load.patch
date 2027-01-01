@@ -1,0 +1,13 @@
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 63a7707..83da195 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -502,7 +502,7 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+ 
+   Texture& texture = *pending_load.texture;
+   TextureKey texture_key = texture.GetKey();
+-  if (texture_key.scaled_resolve) {
++  if (texture_key.scaled_resolve && !IsDrawResolutionDownscaled()) {
+     // Padding not yet touched by a resolve counts in the texture size, so it must be resident.
+     if (pending_load.load_base &&
+         !CommitScaledResolveMemory(texture_key.base_page << 12, texture.GetGuestBaseSize(), 4)) {
