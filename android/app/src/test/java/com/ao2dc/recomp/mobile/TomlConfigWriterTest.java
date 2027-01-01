@@ -41,7 +41,7 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("driver = \"vulkan\""));
         assertTrue(toml.contains("anisotropic_override = 3"));
         assertTrue(toml.contains("[gpu.xenos]"));
-        assertTrue(toml.contains("draw_resolution_percent = 75"));
+        assertTrue(toml.contains("draw_resolution_percent = 100"));
         assertTrue(toml.contains("ao2dc_disable_ssao = true"));
         assertTrue(toml.contains("ao2dc_async_occlusion_queries = true"));
         assertTrue(toml.contains("readback_resolve_formats = \"38\""));

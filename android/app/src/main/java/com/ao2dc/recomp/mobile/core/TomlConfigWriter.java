@@ -30,16 +30,9 @@ public final class TomlConfigWriter {
             String pipelineCachePath) {
         int resHeight = Math.max(360, Math.min(1080, s.resolutionHeight));
         int scale = resHeight >= 1080 ? 2 : 1;
-        int drawResolutionPercent;
-        if (scale > 1 || resHeight >= 720) {
-            drawResolutionPercent = 100;
-        } else if (resHeight <= 360) {
-            drawResolutionPercent = 50;
-        } else if (resHeight <= 480) {
-            drawResolutionPercent = 67;
-        } else {
-            drawResolutionPercent = 75;
-        }
+        // Native downscale (<100%) corrupts tiled render-target reads (streaks/pink edges on
+        // device, v3.3.0). Keep the internal EDRAM size at 100% for stability at every setting.
+        final int drawResolutionPercent = 100;
         int fpsCap = (s.targetFps == 40 || s.targetFps == 60) ? s.targetFps : 30;
         int catchUp = Math.max(0, Math.min(8, s.catchUpSteps));
         int anisoLevel = mapAnisotropyToRexLevel(s.anisotropy);
