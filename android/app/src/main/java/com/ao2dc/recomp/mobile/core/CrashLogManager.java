@@ -59,7 +59,9 @@ public final class CrashLogManager {
                 .append(" | AA=").append(settings.postAa)
                 .append(" | SSAO Fix=").append(settings.disableSsao)
                 .append(" | AsyncOccl=").append(settings.asyncOcclusion)
-                .append(" | ADPF=").append(settings.bigCoreAdpf).append('\n');
+                .append(" | ADPF=").append(settings.bigCoreAdpf)
+                .append(" | FG=").append(settings.frameGenMode)
+                .append(' ').append(settings.frameGenFactor).append("x\n");
         sb.append("Storage Root: ").append(storage.getRoot().getAbsolutePath()).append('\n');
         sb.append("Game Data Present: ").append(GameDataVerifier.hasRequiredFilesPresent(storage)).append('\n');
 
