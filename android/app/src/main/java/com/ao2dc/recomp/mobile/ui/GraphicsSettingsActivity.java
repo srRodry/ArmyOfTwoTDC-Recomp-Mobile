@@ -32,6 +32,12 @@ public final class GraphicsSettingsActivity extends AppCompatActivity {
     private static final int[] ANISO_VALUES = {1, 2, 4, 8, 16};
     private static final String[] ANISO_LABELS = {"1x", "2x", "4x", "8x", "16x"};
 
+    private static final String[] FG_MODE_VALUES = {
+            AppPrefs.FRAME_GEN_OFF, AppPrefs.FRAME_GEN_REALLYZERO, AppPrefs.FRAME_GEN_COMPAT
+    };
+    private static final int[] FG_FACTOR_VALUES = {2, 3, 4};
+    private static final String[] FG_FACTOR_LABELS = {"2x", "3x", "4x"};
+
     private AppPrefs prefs;
     private AppStorage storage;
     private GpuProfiler.GpuProfile gpu;
@@ -71,6 +77,20 @@ public final class GraphicsSettingsActivity extends AppCompatActivity {
         TacticalUiHelper.addToggleRow(this, renderCard, getString(R.string.opt_fill_screen),
                 settings.fillScreen, c -> settings.fillScreen = c);
 
+        LinearLayout fgCard = TacticalUiHelper.addCard(this, content);
+        TacticalUiHelper.addSectionLabel(this, fgCard, getString(R.string.section_frame_gen));
+        String[] fgModeLabels = {
+                getString(R.string.fg_mode_off),
+                getString(R.string.fg_mode_reallyzero),
+                getString(R.string.fg_mode_compat)
+        };
+        Spinner spFgMode = TacticalUiHelper.addSpinnerRow(this, fgCard,
+                getString(R.string.opt_frame_gen_mode), fgModeLabels,
+                indexOfStr(FG_MODE_VALUES, settings.frameGenMode, 0));
+        Spinner spFgFactor = TacticalUiHelper.addSpinnerRow(this, fgCard,
+                getString(R.string.opt_frame_gen_factor), FG_FACTOR_LABELS,
+                indexOfInt(FG_FACTOR_VALUES, settings.frameGenFactor, 0));
+
         LinearLayout perfCard = TacticalUiHelper.addCard(this, content);
         TacticalUiHelper.addSectionLabel(this, perfCard, "Frostbite 2 / Xenos Vulkan Optimizations");
 
@@ -100,6 +120,8 @@ public final class GraphicsSettingsActivity extends AppCompatActivity {
             settings.targetFps = FPS_VALUES[spFps.getSelectedItemPosition()];
             settings.postAa = AA_VALUES[spAa.getSelectedItemPosition()];
             settings.anisotropy = ANISO_VALUES[spAniso.getSelectedItemPosition()];
+            settings.frameGenMode = FG_MODE_VALUES[spFgMode.getSelectedItemPosition()];
+            settings.frameGenFactor = FG_FACTOR_VALUES[spFgFactor.getSelectedItemPosition()];
             prefs.save(settings);
             try {
                 String toml = TomlConfigWriter.renderToml(

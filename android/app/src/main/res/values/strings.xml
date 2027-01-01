@@ -70,6 +70,12 @@
     <string name="opt_ps_fp16">FP16 Pixel Shaders (RelaxedPrecision, Faster ALU)</string>
     <string name="opt_7e3_r11g11b10">32-bit HDR Targets (R11G11B10, Half Bandwidth)</string>
     <string name="opt_adreno_turbo">Adreno GPU Turbo Clocks (KGSL Auto-Reassert)</string>
+    <string name="section_frame_gen">Frame Generation (ZeroFG v1.3.0 Open-Source)</string>
+    <string name="opt_frame_gen_mode">Frame Generation Mode</string>
+    <string name="opt_frame_gen_factor">Frame Multiplier</string>
+    <string name="fg_mode_off">Off (Native Frames)</string>
+    <string name="fg_mode_reallyzero">ZeroFG ReallyZero (Auto Fast / Compat)</string>
+    <string name="fg_mode_compat">ZeroFG Compat (Portable Vulkan 1.3)</string>
     <string name="opt_catchup_steps">Frame Catch-Up Steps (High FPS Smoothness)</string>
     <string name="btn_save_settings">Apply &amp; Write ao2dc.toml</string>
     <string name="msg_settings_saved">Settings saved and ao2dc.toml updated.</string>

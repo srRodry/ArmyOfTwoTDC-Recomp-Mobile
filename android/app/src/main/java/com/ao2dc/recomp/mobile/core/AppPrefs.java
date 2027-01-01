@@ -21,6 +21,10 @@ public final class AppPrefs {
     public static final String GYRO_ADS_ONLY = "ads_only";
     public static final String GYRO_ALWAYS = "always";
 
+    public static final String FRAME_GEN_OFF = "off";
+    public static final String FRAME_GEN_REALLYZERO = "reallyzero";
+    public static final String FRAME_GEN_COMPAT = "compat";
+
     public static final String TOUCH_PRESET_2F = "two_finger";
     public static final String TOUCH_PRESET_3F = "three_finger_claw";
     public static final String TOUCH_PRESET_4F = "four_finger_pro";
@@ -45,6 +49,8 @@ public final class AppPrefs {
         public boolean psFp16 = false;
         public boolean rt7e3R11G11B10 = false;
         public boolean adrenoTurbo = true;
+        public String frameGenMode = FRAME_GEN_OFF; // "off", "reallyzero", "compat"
+        public int frameGenFactor = 2;              // 2, 3, 4
 
         // Vulkan Driver & GPU quirks
         public String driverMode = DRIVER_SYSTEM;
@@ -71,7 +77,7 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
-    private static final int PREFS_SCHEMA_VERSION = 7;
+    private static final int PREFS_SCHEMA_VERSION = 8;
 
     private final SharedPreferences sp;
 
@@ -95,7 +101,7 @@ public final class AppPrefs {
         s.lowLatencyAudio = sp.getBoolean("lowLatencyAudio", true);
         s.mountHdPack = sp.getBoolean("mountHdPack", true);
         int schemaVersion = sp.getInt("prefs_schema_version", 1);
-        if (schemaVersion < PREFS_SCHEMA_VERSION) {
+        if (schemaVersion < 7) {
             // v2.6 migration: disable psFp16 & rt7e3R11G11B10 by default (Frostbite 2 deferred
             // lighting/fog requires FP32 PS + 7e3 2-bit alpha), and enable adrenoTurbo on all
             // presets so Turnip does not get trapped at idle KGSL clocks.
@@ -123,7 +129,12 @@ public final class AppPrefs {
             s.psFp16 = sp.getBoolean("psFp16", false);
             s.rt7e3R11G11B10 = sp.getBoolean("rt7e3R11G11B10", false);
             s.adrenoTurbo = sp.getBoolean("adrenoTurbo", true);
+            if (schemaVersion < PREFS_SCHEMA_VERSION) {
+                sp.edit().putInt("prefs_schema_version", PREFS_SCHEMA_VERSION).apply();
+            }
         }
+        s.frameGenMode = sp.getString("frameGenMode", FRAME_GEN_OFF);
+        s.frameGenFactor = Math.max(2, Math.min(4, sp.getInt("frameGenFactor", 2)));
 
         s.driverMode = sp.getString("driverMode", DRIVER_SYSTEM);
         s.customDriverId = sp.getString("customDriverId", "");
@@ -168,6 +179,8 @@ public final class AppPrefs {
                 .putBoolean("psFp16", s.psFp16)
                 .putBoolean("rt7e3R11G11B10", s.rt7e3R11G11B10)
                 .putBoolean("adrenoTurbo", s.adrenoTurbo)
+                .putString("frameGenMode", s.frameGenMode)
+                .putInt("frameGenFactor", s.frameGenFactor)
                 .putString("driverMode", s.driverMode)
                 .putString("customDriverId", s.customDriverId)
                 .putBoolean("tuForceSysmem", s.tuForceSysmem)

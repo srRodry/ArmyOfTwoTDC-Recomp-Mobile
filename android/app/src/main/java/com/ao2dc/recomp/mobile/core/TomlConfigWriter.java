@@ -106,7 +106,12 @@ public final class TomlConfigWriter {
         sb.append("mid_frame_submission_draws = 1500\n");
         sb.append("drained_submission_draws = 100\n");
         sb.append("mobile_ps_fp16 = ").append(s.psFp16).append('\n');
+        String fgMode = sanitizeFrameGenMode(s.frameGenMode);
+        int fgFactor = Math.max(2, Math.min(4, s.frameGenFactor));
         sb.append("adrenotools_turbo = ").append(s.adrenoTurbo && gpu != null && gpu.supportsAdrenoTools).append('\n');
+        sb.append("frame_gen_mode = \"").append(fgMode).append("\"\n");
+        sb.append("frame_gen_factor = ").append(fgFactor).append('\n');
+        sb.append("frame_gen_max_height = 1080\n");
         sb.append("sparse_shared_memory = false\n");
         sb.append("require_vertex_pipeline_stores_and_atomics = false\n");
         sb.append("require_geometry_shader = false\n");
@@ -239,6 +244,13 @@ public final class TomlConfigWriter {
             return aa;
         }
         return "fxaa";
+    }
+
+    private static String sanitizeFrameGenMode(String mode) {
+        if (AppPrefs.FRAME_GEN_REALLYZERO.equals(mode) || AppPrefs.FRAME_GEN_COMPAT.equals(mode)) {
+            return mode;
+        }
+        return AppPrefs.FRAME_GEN_OFF;
     }
 
     private static String escape(String v) {

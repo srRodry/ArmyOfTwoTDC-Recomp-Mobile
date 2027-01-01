@@ -60,6 +60,9 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("drained_submission_draws = 100"));
         assertTrue(toml.contains("mobile_ps_fp16 = false"));
         assertTrue(toml.contains("adrenotools_turbo = false"));
+        assertTrue(toml.contains("frame_gen_mode = \"off\""));
+        assertTrue(toml.contains("frame_gen_factor = 2"));
+        assertTrue(toml.contains("frame_gen_max_height = 1080"));
         assertTrue(toml.contains("sparse_shared_memory = false"));
         assertTrue(toml.contains("require_vertex_pipeline_stores_and_atomics = false"));
         assertTrue(toml.contains("require_geometry_shader = false"));
