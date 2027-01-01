@@ -1,0 +1,808 @@
+diff --git a/src/gpu/xenos/draw_state.cpp b/src/gpu/xenos/draw_state.cpp
+index d86811f..4068b0a 100644
+--- a/src/gpu/xenos/draw_state.cpp
++++ b/src/gpu/xenos/draw_state.cpp
+@@ -933,7 +933,8 @@ const ResolveCopyShaderTraits
+ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                     IPhysicalMemory& memory, u32 draw_resolution_scale_x,
+                     u32 draw_resolution_scale_y, bool fixed_rg16_truncated_to_minus_1_to_1,
+-                    bool fixed_rgba16_truncated_to_minus_1_to_1, ResolveRequest& info_out) {
++                    bool fixed_rgba16_truncated_to_minus_1_to_1, ResolveRequest& info_out,
++                    u32 draw_resolution_percent) {
+   info_out.coordinate_info.packed = 0;
+   info_out.height_div_8 = 0;
+ 
+@@ -1004,6 +1005,14 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
+ 
+   REX_ASSERT(x0 <= x1 && y0 <= y1);
+ 
++  if (draw_resolution_percent > 0 && draw_resolution_percent < 100 &&
++      draw_resolution_scale_x == 1 && draw_resolution_scale_y == 1 && x0 < x1 && y0 < y1) {
++    x0 = static_cast<i32>((static_cast<i64>(x0) * draw_resolution_percent) / 100);
++    y0 = static_cast<i32>((static_cast<i64>(y0) * draw_resolution_percent) / 100);
++    x1 = static_cast<i32>((static_cast<i64>(x1) * draw_resolution_percent + 99) / 100);
++    y1 = static_cast<i32>((static_cast<i64>(y1) * draw_resolution_percent + 99) / 100);
++  }
++
+   x0 &= ~static_cast<i32>(xenos::kResolveAlignmentPixels - 1);
+   y0 &= ~static_cast<i32>(xenos::kResolveAlignmentPixels - 1);
+   x1 = rex::RoundUpPow2(x1, static_cast<i32>(xenos::kResolveAlignmentPixels));
+diff --git a/src/gpu/xenos/draw_state.h b/src/gpu/xenos/draw_state.h
+index a0b697b..560d083 100644
+--- a/src/gpu/xenos/draw_state.h
++++ b/src/gpu/xenos/draw_state.h
+@@ -1227,7 +1227,8 @@ REX_GPU_XENOS_API bool GetResolveInfo(const XenosSettings& settings,
+                                       u32 draw_resolution_scale_x, u32 draw_resolution_scale_y,
+                                       bool fixed_rg16_truncated_to_minus_1_to_1,
+                                       bool fixed_rgba16_truncated_to_minus_1_to_1,
+-                                      ResolveRequest& info_out);
++                                      ResolveRequest& info_out,
++                                      u32 draw_resolution_percent = 100);
+ 
+ /**
+  * Copies the float constants of a shader in the bitmap to its constant buffer, tightly packed, with
+diff --git a/src/gpu/xenos/host/deferred_stream.h b/src/gpu/xenos/host/deferred_stream.h
+index 22c1d76..b88018e 100644
+--- a/src/gpu/xenos/host/deferred_stream.h
++++ b/src/gpu/xenos/host/deferred_stream.h
+@@ -44,8 +44,12 @@ class DeferredStream {
+ 
+   const uintmax_t* Data() const { return stream_.data(); }
+ 
++  uintmax_t* MutableData() { return stream_.data(); }
++
+   size_t Size() const { return stream_.size(); }
+ 
++  size_t NextArgsOffset() const { return stream_.size() + kHeaderSizeElements; }
++
+   /**
+    * Appends a header and room for its arguments.
+    *
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+index 6fcdeb4..e07a748 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -34,7 +34,7 @@ class VulkanSettings : public SettingOwner {
+               "created");
+   REX_SETTING(bool, submit_on_primary_buffer_end, true,
+               "Submit command buffer when PM4 primary buffer ends");
+-  REX_SETTING(i32, mid_frame_submission_draws, REX_PLATFORM_ANDROID ? 600 : 0,
++  REX_SETTING(i32, mid_frame_submission_draws, REX_PLATFORM_ANDROID ? 1500 : 0,
+               "Submit the open command buffer after this many draws to overlap GPU work with CPU "
+               "command building (0 disables)",
+               Range{0, 100000});
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 33dffff..882e3aa 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -119,6 +119,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   bool IsDrawResolutionScaled() const {
+     return GetDrawResolutionScaleX() > 1 || GetDrawResolutionScaleY() > 1;
+   }
++  void SetDrawResolutionPercent(u32 percent) {
++    draw_resolution_percent_ =
++        (!IsDrawResolutionScaled() && percent >= 50 && percent < 100) ? percent : 100;
++  }
++  u32 GetDrawResolutionPercent() const { return draw_resolution_percent_; }
++  bool IsDrawResolutionDownscaled() const { return draw_resolution_percent_ < 100; }
+ 
+   /** Destroys the render targets that no EDRAM ownership range references. */
+   virtual void ClearCache();
+@@ -590,6 +596,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   const SharedMemory& shared_memory_;
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 draw_resolution_percent_ = 100;
+ 
+   DrawExtentEstimator draw_extent_estimator_;
+ 
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator.cpp b/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
+index 02b843e..10f0a0f 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
+@@ -3372,6 +3372,11 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
+             spv::Op::OpFMul, type_float, position,
+             builder_->makeFloatConstant(1.0f / static_cast<f32>(scale)));
+       }
++      if (draw_resolution_percent_ < 100) {
++        position = builder_->CreateNoContractionBinOp(
++            spv::Op::OpFMul, type_float, position,
++            builder_->makeFloatConstant(100.0f / static_cast<f32>(draw_resolution_percent_)));
++      }
+       return builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_, GLSLstd450FAbs,
+                                               position);
+     };
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator.h b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+index 7520bf0..be7b7f3 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator.h
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+@@ -520,6 +520,10 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+         draw_resolution_scale_x_(draw_resolution_scale_x ? draw_resolution_scale_x : 1),
+         draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1) {}
+ 
++  void SetDrawResolutionPercent(u32 percent) {
++    draw_resolution_percent_ = (percent >= 50 && percent < 100) ? percent : 100;
++  }
++
+   const Features& GetFeatures() const { return features_; }
+ 
+   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
+@@ -1389,6 +1393,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+   bool edram_fragment_shader_interlock_;
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 draw_resolution_percent_ = 100;
+ 
+   bool is_depth_only_fragment_shader_ = false;
+ 
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 771cbef..63a7707 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -323,6 +323,18 @@ TextureCache::~TextureCache() {
+   }
+ }
+ 
++void TextureCache::SetDrawResolutionPercent(u32 percent) {
++  draw_resolution_percent_ =
++      (!IsDrawResolutionScaled() && percent >= 50 && percent < 100) ? percent : 100;
++  if (IsDrawResolutionDownscaled() && !scaled_resolve_pages_) {
++    constexpr u32 kScaledResolvePageDwordCount = SharedMemory::kBufferSize / 4096 / 32;
++    scaled_resolve_pages_ = std::make_unique<u32[]>(kScaledResolvePageDwordCount);
++    std::memset(scaled_resolve_pages_l2_, 0, sizeof(scaled_resolve_pages_l2_));
++    scaled_resolve_global_watch_handle_ =
++        GetSharedMemory().RegisterGlobalWatch(ScaledResolveGlobalWatchCallbackThunk, this);
++  }
++}
++
+ bool TextureCache::GetConfigDrawResolutionScale(u32 requested_x, u32 requested_y, u32& x_out,
+                                                 u32& y_out) {
+   u32 config_x = std::max(UINT32_C(1), requested_x);
+@@ -397,7 +409,7 @@ void TextureCache::MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled)
+   start_unscaled &= 0x1FFFFFFF;
+   length_unscaled = std::min(length_unscaled, 0x20000000 - start_unscaled);
+ 
+-  if (IsDrawResolutionScaled()) {
++  if (IsDrawResolutionScaled() || IsDrawResolutionDownscaled()) {
+     u32 page_first = start_unscaled >> 12;
+     u32 page_last = (start_unscaled + length_unscaled - 1) >> 12;
+     u32 block_first = page_first >> 5;
+@@ -929,6 +941,15 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+                                scaled_resolve_guest_layout.mips_total_extent_bytes))) {
+       key.scaled_resolve = 1;
+     }
++  } else if (IsDrawResolutionDownscaled() && key.tiled && !key.mip_max_level && !key.packed_mips &&
++             key.dimension == xenos::DataDimension::k2DOrStacked &&
++             IsDownscaledResolveSupportedForFormat(key)) {
++    xenos::GuestTextureLayout downscaled_guest_layout = key.GetGuestLayout();
++    if (downscaled_guest_layout.base.level_data_extent_bytes &&
++        IsRangeScaledResolved(key.base_page << 12,
++                              downscaled_guest_layout.base.level_data_extent_bytes)) {
++      key.scaled_resolve = 1;
++    }
+   }
+ 
+   auto get_host_extent = [this, &key](u32& host_width_out, u32& host_height_out,
+@@ -1431,7 +1452,7 @@ void TextureCache::UpdateTexturesTotalHostMemoryUsage(u64 add, u64 subtract) {
+ }
+ 
+ bool TextureCache::IsRangeScaledResolved(u32 start_unscaled, u32 length_unscaled) {
+-  if (!IsDrawResolutionScaled()) {
++  if (!IsDrawResolutionScaled() && !IsDrawResolutionDownscaled()) {
+     return false;
+   }
+ 
+@@ -1484,7 +1505,7 @@ void TextureCache::ScaledResolveGlobalWatchCallbackThunk(void* context, u32 addr
+ 
+ void TextureCache::ScaledResolveGlobalWatchCallback(u32 address_first, u32 address_last,
+                                                     bool invalidated_by_gpu) {
+-  REX_ASSERT(IsDrawResolutionScaled());
++  REX_ASSERT(IsDrawResolutionScaled() || IsDrawResolutionDownscaled());
+   if (invalidated_by_gpu) {
+     // Resolves set these bits themselves, so invalidations by the GPU are ignored.
+     return;
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 7432570..9176c9f 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -73,6 +73,12 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   bool IsDrawResolutionScaled() const {
+     return draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1;
+   }
++  static u32 DownscaleCeil(u32 value, u32 percent) {
++    return (value * percent + 99u) / 100u;
++  }
++  void SetDrawResolutionPercent(u32 percent);
++  u32 GetDrawResolutionPercent() const { return draw_resolution_percent_; }
++  bool IsDrawResolutionDownscaled() const { return draw_resolution_percent_ < 100; }
+ 
+   virtual void ClearCache();
+ 
+@@ -527,6 +533,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+    * caller, so implementations consider only format related fields.
+    */
+   virtual bool IsScaledResolveSupportedForFormat(TextureKey /*key*/) const { return false; }
++  virtual bool IsDownscaledResolveSupportedForFormat(TextureKey /*key*/) const { return false; }
+   /**
+    * Formats with fewer than 4 components replicate the last component into the missing ones (.xxxx,
+    * .xyyy, .xyzz, .xyzw), and DXT3A and DXT5A use RRRR.
+@@ -555,6 +562,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   Texture* FindOrCreateTexture(TextureKey key);
+   /** The host size of a texture, larger by the draw resolution scale for a scaled resolve. */
+   TextureHostExtent GetHostExtent(const TextureKey& key) const {
++    if (key.scaled_resolve && IsDrawResolutionDownscaled()) {
++      return {DownscaleCeil(key.GetWidth(), draw_resolution_percent_),
++              DownscaleCeil(key.GetHeight(), draw_resolution_percent_),
++              key.GetDepthOrArraySize()};
++    }
+     return GetTextureHostExtent(key.GetWidth(), key.GetHeight(), key.GetDepthOrArraySize(),
+                                 key.scaled_resolve != 0, draw_resolution_scale_x_,
+                                 draw_resolution_scale_y_);
+@@ -745,6 +757,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   SharedMemory& shared_memory_;
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 draw_resolution_percent_ = 100;
+ 
+   static const LoadShaderInfo kLoadShaderInfo[kLoadShaderCount];
+ 
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index d7c0c6b..f43cfe2 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -609,6 +609,11 @@ bool VulkanCommandProcessor::SetupContext() {
+   if (!render_target_cache_->Initialize(shared_memory_binding_count)) {
+     REXGPU_FAIL(false, "Failed to initialize the render target cache");
+   }
++  const u32 draw_resolution_percent =
++      (draw_resolution_scale_x == 1 && draw_resolution_scale_y == 1)
++          ? static_cast<u32>(std::clamp(GetXenosSettings().draw_resolution_percent.Get(), 50, 100))
++          : 100u;
++  render_target_cache_->SetDrawResolutionPercent(draw_resolution_percent);
+ 
+   bool edram_fragment_shader_interlock =
+       render_target_cache_->GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
+@@ -660,6 +665,12 @@ bool VulkanCommandProcessor::SetupContext() {
+   if (!texture_cache_) {
+     REXGPU_FAIL(false, "Failed to initialize the texture cache");
+   }
++  texture_cache_->SetDrawResolutionPercent(draw_resolution_percent);
++  if (draw_resolution_percent < 100) {
++    REXGPU_INFO("AO2DC: Rendering below 1x at {}% ({}x{} of 1280x720)", draw_resolution_percent,
++                TextureCache::DownscaleCeil(1280, draw_resolution_percent),
++                TextureCache::DownscaleCeil(720, draw_resolution_percent));
++  }
+ 
+   VkDescriptorPoolSize descriptor_pool_sizes[1];
+   descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+@@ -2677,6 +2688,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   }
+ 
+   if (in_render_pass_) {
++    FinalizeCurrentRenderPassArea();
+     if (use_dynamic_rendering) {
+       deferred_command_buffer_.CmdVkEndRendering();
+     } else {
+@@ -2688,6 +2700,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   current_render_pass_ = use_dynamic_rendering ? VK_NULL_HANDLE : render_pass;
+   current_framebuffer_ = framebuffer;
+   current_transfer_dest_view_ = VK_NULL_HANDLE;
++  current_render_pass_area_valid_ = false;
++  current_render_pass_is_dynamic_ = use_dynamic_rendering;
+ 
+   if (use_dynamic_rendering) {
+     VkRenderingAttachmentInfo color_attachments[xenos::kMaxColorRenderTargets];
+@@ -2712,7 +2726,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+     rendering_info.pColorAttachments = color_attachment_count ? color_attachments : nullptr;
+     rendering_info.pDepthAttachment = has_depth ? &depth_attachment : nullptr;
+     rendering_info.pStencilAttachment = has_stencil ? &stencil_attachment : nullptr;
+-    deferred_command_buffer_.CmdVkBeginRendering(&rendering_info);
++    current_render_pass_args_offset_ =
++        deferred_command_buffer_.CmdVkBeginRendering(&rendering_info);
+   } else {
+     VkRenderPassBeginInfo render_pass_begin_info;
+     render_pass_begin_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+@@ -2724,8 +2739,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+     render_pass_begin_info.renderArea.extent = framebuffer->host_extent;
+     render_pass_begin_info.clearValueCount = 0;
+     render_pass_begin_info.pClearValues = nullptr;
+-    deferred_command_buffer_.CmdVkBeginRenderPass(&render_pass_begin_info,
+-                                                  VK_SUBPASS_CONTENTS_INLINE);
++    current_render_pass_args_offset_ = deferred_command_buffer_.CmdVkBeginRenderPass(
++        &render_pass_begin_info, VK_SUBPASS_CONTENTS_INLINE);
+   }
+   REX_PERF_INC("render_passes_begun");
+   ++perf_stats_.render_passes;
+@@ -2753,6 +2768,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   }
+ 
+   if (in_render_pass_) {
++    FinalizeCurrentRenderPassArea();
+     if (use_dynamic_rendering) {
+       deferred_command_buffer_.CmdVkEndRendering();
+     } else {
+@@ -2764,6 +2780,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   current_render_pass_ = use_dynamic_rendering ? VK_NULL_HANDLE : render_pass;
+   current_framebuffer_ = framebuffer;
+   current_transfer_dest_view_ = transfer_dest_view;
++  current_render_pass_args_offset_ = SIZE_MAX;
++  current_render_pass_area_valid_ = false;
+ 
+   if (use_dynamic_rendering) {
+     VkRenderingAttachmentInfo color_attachment = {};
+@@ -2828,11 +2846,65 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   in_render_pass_ = true;
+ }
+ 
++void VulkanCommandProcessor::ExpandCurrentRenderPassArea(const VkRect2D& rect) {
++  if (!in_render_pass_ || current_render_pass_args_offset_ == SIZE_MAX || !current_framebuffer_) {
++    return;
++  }
++  const i32 fb_w = static_cast<i32>(current_framebuffer_->host_extent.width);
++  const i32 fb_h = static_cast<i32>(current_framebuffer_->host_extent.height);
++  if (fb_w <= 0 || fb_h <= 0) {
++    return;
++  }
++  const i32 x0 = std::clamp(rect.offset.x, 0, fb_w);
++  const i32 y0 = std::clamp(rect.offset.y, 0, fb_h);
++  const i32 x1 = std::clamp(
++      static_cast<i32>(std::min<i64>(static_cast<i64>(rect.offset.x) + rect.extent.width, fb_w)),
++      x0, fb_w);
++  const i32 y1 = std::clamp(
++      static_cast<i32>(std::min<i64>(static_cast<i64>(rect.offset.y) + rect.extent.height, fb_h)),
++      y0, fb_h);
++  if (x1 <= x0 || y1 <= y0) {
++    return;
++  }
++  if (!current_render_pass_area_valid_) {
++    current_render_pass_min_x_ = x0;
++    current_render_pass_min_y_ = y0;
++    current_render_pass_max_x_ = x1;
++    current_render_pass_max_y_ = y1;
++    current_render_pass_area_valid_ = true;
++  } else {
++    current_render_pass_min_x_ = std::min(current_render_pass_min_x_, x0);
++    current_render_pass_min_y_ = std::min(current_render_pass_min_y_, y0);
++    current_render_pass_max_x_ = std::max(current_render_pass_max_x_, x1);
++    current_render_pass_max_y_ = std::max(current_render_pass_max_y_, y1);
++  }
++}
++
++void VulkanCommandProcessor::FinalizeCurrentRenderPassArea() {
++  if (current_render_pass_args_offset_ == SIZE_MAX) {
++    return;
++  }
++  if (current_render_pass_area_valid_ && current_framebuffer_ &&
++      current_render_pass_max_x_ > current_render_pass_min_x_ &&
++      current_render_pass_max_y_ > current_render_pass_min_y_) {
++    VkRect2D tight_area;
++    tight_area.offset.x = current_render_pass_min_x_;
++    tight_area.offset.y = current_render_pass_min_y_;
++    tight_area.extent.width = static_cast<u32>(current_render_pass_max_x_ - current_render_pass_min_x_);
++    tight_area.extent.height = static_cast<u32>(current_render_pass_max_y_ - current_render_pass_min_y_);
++    deferred_command_buffer_.PatchRenderArea(current_render_pass_args_offset_,
++                                             current_render_pass_is_dynamic_, tight_area);
++  }
++  current_render_pass_args_offset_ = SIZE_MAX;
++  current_render_pass_area_valid_ = false;
++}
++
+ void VulkanCommandProcessor::EndRenderPass() {
+   REX_ASSERT(submission_open_);
+   if (!in_render_pass_) {
+     return;
+   }
++  FinalizeCurrentRenderPassArea();
+   if (current_render_pass_ == VK_NULL_HANDLE) {
+     deferred_command_buffer_.CmdVkEndRendering();
+   } else {
+@@ -3203,7 +3275,8 @@ void VulkanCommandProcessor::SyncCoherency() {
+ }
+ 
+ void VulkanCommandProcessor::PrepareForWait(bool is_memory, u32 address, u32 attempt) {
+-  if (submission_open_ && CanEndSubmissionImmediately()) {
++  if ((is_memory || attempt >= 1 || !deferred_guest_writes_.empty()) && submission_open_ &&
++      CanEndSubmissionImmediately()) {
+     EndSubmission(false);
+   }
+   if (!pending_memexport_readbacks_.empty()) {
+@@ -3772,6 +3845,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+   SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+       render_target_cache_->GetLastUpdateRenderPass(),
+       render_target_cache_->GetLastUpdateFramebuffer());
++  ExpandCurrentRenderPassArea(dynamic_scissor_);
+ 
+   if (debug_markers_enabled_) {
+     InsertDebugMarker(debug_markers::DrawLabel(
+@@ -4442,7 +4516,11 @@ bool VulkanCommandProcessor::ConsumeArmySsaoCandidate(u32 address, u32 length) {
+       static_cast<u64>(army_ssao_mask_address_) + kMaskBytes <= address) {
+     return false;
+   }
+-  const bool exact = address == army_ssao_mask_address_ && length == kMaskBytes;
++  const bool length_ok =
++      length == kMaskBytes ||
++      (render_target_cache_ && render_target_cache_->IsDrawResolutionDownscaled() &&
++       length <= kMaskBytes);
++  const bool exact = address == army_ssao_mask_address_ && length_ok;
+   army_ssao_mask_address_ = UINT32_MAX;
+   return exact;
+ }
+@@ -4459,9 +4537,13 @@ void VulkanCommandProcessor::NeutralizeArmyTdcSsao(u32 address, u32 length) {
+       register_file_->values[std::to_underlying(xenos::Register::RB_COPY_DEST_BASE)] &
+       kPhysicalAddressMask;
+   const auto format = static_cast<xenos::TextureFormat>(dest_info.copy_dest_format);
++  const bool length_ok =
++      length == kBytes ||
++      (render_target_cache_ && render_target_cache_->IsDrawResolutionDownscaled() && length > 0 &&
++       length <= kBytes);
+   if (copy_control.copy_src_select >= xenos::kMaxColorRenderTargets || dest_info.copy_dest_array ||
+       dest_pitch.copy_dest_height != kHeight || dest_base != address || (address & 3u) != 0 ||
+-      length != kBytes) {
++      !length_ok) {
+     return;
+   }
+   if (format == xenos::TextureFormat::k_8 && dest_pitch.copy_dest_pitch == kWidth) {
+@@ -4474,15 +4556,15 @@ void VulkanCommandProcessor::NeutralizeArmyTdcSsao(u32 address, u32 length) {
+   }
+   EndRenderPass();
+   shared_memory_->Use(VulkanSharedMemory::Usage::kTransferDestination,
+-                      std::make_pair(address, length));
++                      std::make_pair(address, kBytes));
+   SubmitBarriers(true);
+-  deferred_command_buffer_.CmdVkFillBuffer(shared_memory_->GetBuffer(), address, length,
++  deferred_command_buffer_.CmdVkFillBuffer(shared_memory_->GetBuffer(), address, kBytes,
+                                            UINT32_MAX);
+-  shared_memory_->RangeWrittenByGPU(address, length);
+-  texture_cache_->MarkRangeAsResolved(address, length);
++  shared_memory_->RangeWrittenByGPU(address, kBytes);
++  texture_cache_->MarkRangeAsResolved(address, kBytes);
+   if (!army_ssao_logged_) {
+     army_ssao_logged_ = true;
+-    REXGPU_INFO("AO2DC SSAO neutralized on GPU at 0x{:08X} ({} bytes)", address, length);
++    REXGPU_INFO("AO2DC SSAO neutralized on GPU at 0x{:08X} ({} bytes)", address, kBytes);
+   }
+ }
+ 
+@@ -5213,6 +5295,12 @@ u64 VulkanCommandProcessor::NormalizeOcclusionSamples(u64 samples) const {
+   if (samples == 0 || !texture_cache_) {
+     return samples;
+   }
++  const u64 percent =
++      render_target_cache_ ? render_target_cache_->GetDrawResolutionPercent() : 100u;
++  if (percent < 100) {
++    const u64 area = percent * percent;
++    return (samples * 10000u + (area >> 1)) / area;
++  }
+   u64 scale_x = texture_cache_->GetDrawResolutionScaleX();
+   u64 scale_y = texture_cache_->GetDrawResolutionScaleY();
+   u64 scale = scale_x * scale_y;
+@@ -6081,7 +6169,6 @@ void VulkanCommandProcessor::UpdateDynamicState(
+   }
+   viewport.minDepth = viewport_info.z_min;
+   viewport.maxDepth = viewport_info.z_max;
+-  SetViewport(viewport);
+ 
+   draw_state::Scissor scissor;
+   draw_state::GetScissor(regs, scissor);
+@@ -6094,6 +6181,30 @@ void VulkanCommandProcessor::UpdateDynamicState(
+   scissor_rect.offset.y = static_cast<i32>(scissor.offset[1]);
+   scissor_rect.extent.width = scissor.extent[0];
+   scissor_rect.extent.height = scissor.extent[1];
++
++  const u32 draw_resolution_percent = render_target_cache_->GetDrawResolutionPercent();
++  if (draw_resolution_percent < 100) {
++    if (viewport_info.xy_extent[0] && viewport_info.xy_extent[1]) {
++      const f32 fraction = static_cast<f32>(draw_resolution_percent) * 0.01f;
++      viewport.x *= fraction;
++      viewport.y *= fraction;
++      viewport.width = std::max(viewport.width * fraction, 1.0f);
++      viewport.height = std::max(viewport.height * fraction, 1.0f);
++    }
++    const u64 scissor_left = static_cast<u64>(scissor.offset[0]);
++    const u64 scissor_top = static_cast<u64>(scissor.offset[1]);
++    const u64 scissor_right = scissor_left + scissor.extent[0];
++    const u64 scissor_bottom = scissor_top + scissor.extent[1];
++    const u32 left = static_cast<u32>((scissor_left * draw_resolution_percent) / 100u);
++    const u32 top = static_cast<u32>((scissor_top * draw_resolution_percent) / 100u);
++    const u32 right = static_cast<u32>((scissor_right * draw_resolution_percent + 99u) / 100u);
++    const u32 bottom = static_cast<u32>((scissor_bottom * draw_resolution_percent + 99u) / 100u);
++    scissor_rect.offset.x = static_cast<i32>(left);
++    scissor_rect.offset.y = static_cast<i32>(top);
++    scissor_rect.extent.width = right - left;
++    scissor_rect.extent.height = bottom - top;
++  }
++  SetViewport(viewport);
+   SetScissor(scissor_rect);
+ 
+   if (render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets) {
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index 0174772..79213d4 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -837,6 +837,16 @@ class VulkanCommandProcessor : public CommandProcessor {
+   /** Binding any pipeline with static state invalidates the dynamic state, even unused values. */
+   VkViewport dynamic_viewport_;
+   VkRect2D dynamic_scissor_;
++  // Tight renderArea tracking for draw render passes (100% lossless GMEM tile optimization).
++  size_t current_render_pass_args_offset_ = SIZE_MAX;
++  bool current_render_pass_is_dynamic_ = false;
++  bool current_render_pass_area_valid_ = false;
++  i32 current_render_pass_min_x_ = 0;
++  i32 current_render_pass_min_y_ = 0;
++  i32 current_render_pass_max_x_ = 0;
++  i32 current_render_pass_max_y_ = 0;
++  void ExpandCurrentRenderPassArea(const VkRect2D& rect);
++  void FinalizeCurrentRenderPassArea();
+   f32 dynamic_depth_bias_constant_factor_;
+   f32 dynamic_depth_bias_slope_factor_;
+   /** Whether the last depth bias used vkCmdSetDepthBias2EXT with force UNORM. */
+diff --git a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+index 224d33f..0e10497 100644
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+@@ -429,7 +429,7 @@ void DeferredCommandBuffer::CmdVkPipelineBarrier(
+   }
+ }
+ 
+-void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering_info) {
++size_t DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering_info) {
+   REX_ASSERT(rendering_info->pNext == nullptr);
+ 
+   size_t arguments_size =
+@@ -445,6 +445,7 @@ void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering
+     arguments_size += sizeof(VkRenderingAttachmentInfo);
+   }
+ 
++  const size_t args_offset = command_stream_.NextArgsOffset();
+   u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(Command::kVkBeginRendering, arguments_size));
+   auto& args = *reinterpret_cast<ArgsVkBeginRendering*>(args_ptr);
+   args.flags = rendering_info->flags;
+@@ -467,6 +468,7 @@ void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering
+     std::memcpy(args_ptr + stencil_attachment_offset, rendering_info->pStencilAttachment,
+                 sizeof(VkRenderingAttachmentInfo));
+   }
++  return args_offset;
+ }
+ 
+ void* DeferredCommandBuffer::WriteCommand(Command command, size_t arguments_size_bytes) {
+diff --git a/src/gpu/xenos/vulkan/deferred_command_buffer.h b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+index 8cd6227..9ba7c8f 100644
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.h
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+@@ -47,8 +47,9 @@ class DeferredCommandBuffer {
+   }
+ 
+   // render_pass_begin->pNext must be null.
+-  void CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
+-                            VkSubpassContents contents) {
++  // Returns the uintmax_t element offset of ArgsVkBeginRenderPass in command_stream_.
++  size_t CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
++                              VkSubpassContents contents) {
+     REX_ASSERT(render_pass_begin->pNext == nullptr);
+     size_t arguments_size = sizeof(ArgsVkBeginRenderPass);
+     u32 clear_value_count = render_pass_begin->clearValueCount;
+@@ -58,6 +59,7 @@ class DeferredCommandBuffer {
+       clear_values_offset = arguments_size;
+       arguments_size += sizeof(VkClearValue) * clear_value_count;
+     }
++    const size_t args_offset = command_stream_.NextArgsOffset();
+     u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(Command::kVkBeginRenderPass, arguments_size));
+     auto& args = *reinterpret_cast<ArgsVkBeginRenderPass*>(args_ptr);
+     args.render_pass = render_pass_begin->renderPass;
+@@ -69,6 +71,19 @@ class DeferredCommandBuffer {
+       std::memcpy(args_ptr + clear_values_offset, render_pass_begin->pClearValues,
+                   sizeof(VkClearValue) * clear_value_count);
+     }
++    return args_offset;
++  }
++
++  void PatchRenderArea(size_t args_offset, bool is_dynamic_rendering, const VkRect2D& area) {
++    if (args_offset >= command_stream_.Size()) {
++      return;
++    }
++    uintmax_t* ptr = command_stream_.MutableData() + args_offset;
++    if (is_dynamic_rendering) {
++      reinterpret_cast<ArgsVkBeginRendering*>(ptr)->render_area = area;
++    } else {
++      reinterpret_cast<ArgsVkBeginRenderPass*>(ptr)->render_area = area;
++    }
+   }
+ 
+   void CmdVkBindDescriptorSets(VkPipelineBindPoint pipeline_bind_point, VkPipelineLayout layout,
+@@ -287,7 +302,7 @@ class DeferredCommandBuffer {
+   void CmdVkEndRenderPass() { WriteCommand(Command::kVkEndRenderPass, 0); }
+ 
+   // Requires VK_KHR_dynamic_rendering or Vulkan 1.3.
+-  void CmdVkBeginRendering(const VkRenderingInfo* rendering_info);
++  size_t CmdVkBeginRendering(const VkRenderingInfo* rendering_info);
+   void CmdVkEndRendering() { WriteCommand(Command::kVkEndRendering, 0); }
+ 
+   void CmdVkResetQueryPool(VkQueryPool query_pool, u32 first_query, u32 query_count) {
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index 540fbdb..72ee90f 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -106,6 +106,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
+   translator->SetVertexMath(vertex_math_);
+   translator->SetTextureFetch(texture_fetch_);
+   translator->SetRelaxedShaderMath(relaxed_shader_math_);
++  translator->SetDrawResolutionPercent(render_target_cache_.GetDrawResolutionPercent());
+   return translator;
+ }
+ 
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index 7fc057b..d64c8f7 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -1102,7 +1102,8 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
+   if (!draw_state::GetResolveInfo(GetXenosSettings(), GetRegisterFile(), memory,
+                                   GetDrawResolutionScaleX(), GetDrawResolutionScaleY(),
+                                   IsFixedRG16TruncatedToMinus1To1(),
+-                                  IsFixedRGBA16TruncatedToMinus1To1(), resolve_info)) {
++                                  IsFixedRGBA16TruncatedToMinus1To1(), resolve_info,
++                                  GetDrawResolutionPercent())) {
+     return false;
+   }
+ 
+diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
+index 0837674..443ca26 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -681,8 +681,13 @@ VkImageView VulkanTextureCache::RequestSwapTexture(u32& width_scaled_out, u32& h
+   if (height_unscaled_out) {
+     *height_unscaled_out = key.GetHeight();
+   }
+-  width_scaled_out = key.GetWidth() * (key.scaled_resolve ? GetDrawResolutionScaleX() : 1);
+-  height_scaled_out = key.GetHeight() * (key.scaled_resolve ? GetDrawResolutionScaleY() : 1);
++  if (key.scaled_resolve && IsDrawResolutionDownscaled()) {
++    width_scaled_out = DownscaleCeil(key.GetWidth(), GetDrawResolutionPercent());
++    height_scaled_out = DownscaleCeil(key.GetHeight(), GetDrawResolutionPercent());
++  } else {
++    width_scaled_out = key.GetWidth() * (key.scaled_resolve ? GetDrawResolutionScaleX() : 1);
++    height_scaled_out = key.GetHeight() * (key.scaled_resolve ? GetDrawResolutionScaleY() : 1);
++  }
+   format_out = key.format;
+   return texture_view;
+ }
+@@ -696,6 +701,27 @@ bool VulkanTextureCache::IsSignedVersionSeparateForFormat(TextureKey key) const
+   return key.linear_components || !host_format_pair.unsigned_signed_compatible;
+ }
+ 
++bool VulkanTextureCache::IsDownscaledResolveSupportedForFormat(TextureKey key) const {
++  if (!IsDrawResolutionDownscaled() || IsKeySampledBlockCompressed(key)) {
++    return false;
++  }
++  const xenos::FormatInfo* format_info = xenos::FormatInfo::Get(key.format);
++  if (!format_info || format_info->block_width != 1 || format_info->block_height != 1) {
++    return false;
++  }
++  const HostFormatPair& host_format_pair = GetHostFormatPair(key);
++  bool host_format_is_signed;
++  if (IsSignedVersionSeparateForFormat(key)) {
++    host_format_is_signed = static_cast<bool>(key.signed_separate);
++  } else {
++    host_format_is_signed = host_format_pair.format_unsigned.load_shader == kLoadShaderIndexUnknown;
++  }
++  LoadShaderIndex load_shader =
++      (host_format_is_signed ? host_format_pair.format_signed : host_format_pair.format_unsigned)
++          .load_shader;
++  return load_shader != kLoadShaderIndexUnknown && load_pipelines_[load_shader] != VK_NULL_HANDLE;
++}
++
+ bool VulkanTextureCache::IsScaledResolveSupportedForFormat(TextureKey key) const {
+   // Block compressed textures are not loaded from scaled resolves.
+   if (!IsDrawResolutionScaled() || IsKeySampledBlockCompressed(key)) {
+@@ -783,8 +809,13 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+   image_create_info.extent.width = key.GetWidth();
+   image_create_info.extent.height = key.GetHeight();
+   if (key.scaled_resolve) {
+-    image_create_info.extent.width *= GetDrawResolutionScaleX();
+-    image_create_info.extent.height *= GetDrawResolutionScaleY();
++    if (IsDrawResolutionDownscaled()) {
++      image_create_info.extent.width = DownscaleCeil(key.GetWidth(), GetDrawResolutionPercent());
++      image_create_info.extent.height = DownscaleCeil(key.GetHeight(), GetDrawResolutionPercent());
++    } else {
++      image_create_info.extent.width *= GetDrawResolutionScaleX();
++      image_create_info.extent.height *= GetDrawResolutionScaleY();
++    }
+   }
+   image_create_info.extent.depth = is_3d ? depth_or_array_size : 1;
+   image_create_info.mipLevels = key.mip_max_level + 1;
+@@ -849,8 +880,10 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   if (load_shader == kLoadShaderIndexUnknown) {
+     return false;
+   }
+-  VkPipeline pipeline = texture_key.scaled_resolve ? load_pipelines_scaled_[load_shader]
+-                                                   : load_pipelines_[load_shader];
++  const bool texture_downscaled = texture_key.scaled_resolve && IsDrawResolutionDownscaled();
++  const bool texture_resolution_scaled = texture_key.scaled_resolve && !texture_downscaled;
++  VkPipeline pipeline = texture_resolution_scaled ? load_pipelines_scaled_[load_shader]
++                                                  : load_pipelines_[load_shader];
+   if (pipeline == VK_NULL_HANDLE) {
+     return false;
+   }
+@@ -863,6 +896,10 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   bool is_3d_tiling = is_3d || vulkan_texture.IsForceLoad3DTiling();
+   u32 width = texture_key.GetWidth();
+   u32 height = texture_key.GetHeight();
++  if (texture_downscaled) {
++    width = DownscaleCeil(width, GetDrawResolutionPercent());
++    height = DownscaleCeil(height, GetDrawResolutionPercent());
++  }
+   u32 depth_or_array_size = texture_key.GetDepthOrArraySize();
+   u32 depth = is_3d ? depth_or_array_size : 1;
+   u32 array_size = is_3d ? 1 : depth_or_array_size;
+@@ -877,8 +914,8 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   u32 level_packed = guest_layout.packed_level;
+   u32 level_stored_first = std::min(level_first, level_packed);
+   u32 level_stored_last = std::min(level_last, level_packed);
+-  u32 texture_resolution_scale_x = texture_key.scaled_resolve ? GetDrawResolutionScaleX() : 1;
+-  u32 texture_resolution_scale_y = texture_key.scaled_resolve ? GetDrawResolutionScaleY() : 1;
++  u32 texture_resolution_scale_x = texture_resolution_scaled ? GetDrawResolutionScaleX() : 1;
++  u32 texture_resolution_scale_y = texture_resolution_scaled ? GetDrawResolutionScaleY() : 1;
+ 
+   // Iteration 0 is the base packed tail and 1 the mips packed tail when level 0 is packed.
+   u32 loop_level_first, loop_level_last;
+@@ -985,7 +1022,7 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   VkDescriptorBufferInfo write_descriptor_set_source_base_buffer_info;
+   VkDescriptorBufferInfo write_descriptor_set_source_mips_buffer_info;
+   bool source_whole_shared_memory = UseWholeSharedMemoryDescriptor(
+-      texture_key.scaled_resolve, shared_memory_descriptor_set_ != VK_NULL_HANDLE);
++      texture_resolution_scaled, shared_memory_descriptor_set_ != VK_NULL_HANDLE);
+   if (level_first == 0 && source_whole_shared_memory) {
+     u64 source_base_range = rex::RoundUpPow2(static_cast<u64>(vulkan_texture.GetGuestBaseSize()),
+                                              static_cast<u64>(source_length_alignment));
+@@ -1003,7 +1040,7 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+     u32 source_base_start_unscaled = texture_key.base_page << 12;
+     u64 source_base_start;
+     u64 source_base_range;
+-    if (texture_key.scaled_resolve) {
++    if (texture_resolution_scaled) {
+       if (!GetScaledResolveRange(source_base_start_unscaled, vulkan_texture.GetGuestBaseSize(),
+                                  load_shader_info.source_bpe_log2, source_base_start,
+                                  source_base_range)) {
+@@ -1051,7 +1088,7 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+     u32 source_mips_start_unscaled = texture_key.mip_page << 12;
+     u64 source_mips_start;
+     u64 source_mips_range;
+-    if (texture_key.scaled_resolve) {
++    if (texture_resolution_scaled) {
+       if (!GetScaledResolveRange(source_mips_start_unscaled, vulkan_texture.GetGuestMipsSize(),
+                                  load_shader_info.source_bpe_log2, source_mips_start,
+                                  source_mips_range)) {
+@@ -1086,7 +1123,7 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+     dfn.vkUpdateDescriptorSets(device, write_descriptor_set_count, write_descriptor_sets.data(), 0,
+                                nullptr);
+   }
+-  if (texture_key.scaled_resolve) {
++  if (texture_resolution_scaled) {
+     UseScaledResolveBufferForRead();
+   } else {
+     vulkan_shared_memory.Use(VulkanSharedMemory::Usage::kRead);
+diff --git a/src/gpu/xenos/vulkan/texture_cache.h b/src/gpu/xenos/vulkan/texture_cache.h
+index 6da1f94..54a9b3e 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.h
++++ b/src/gpu/xenos/vulkan/texture_cache.h
+@@ -153,6 +153,7 @@ class VulkanTextureCache final : public TextureCache {
+  protected:
+   bool IsSignedVersionSeparateForFormat(TextureKey key) const override;
+   bool IsScaledResolveSupportedForFormat(TextureKey key) const override;
++  bool IsDownscaledResolveSupportedForFormat(TextureKey key) const override;
+   u32 GetHostFormatSwizzle(TextureKey key) const override;
+ 
+   u32 GetMaxHostTextureWidthHeight(xenos::DataDimension dimension) const override;
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 2bcf31d..ac8e1a0 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -68,6 +68,10 @@ class XenosSettings : public SettingOwner {
+               "Force convert triangle fans to lists");
+   REX_SETTING(i32, primitive_processor_cache_min_indices, 0,
+               "Minimum indices for primitive processor cache", Range{0, 1000000});
++  REX_SETTING(i32, draw_resolution_percent, 100,
++              "Render below 1x (50..100%) when draw resolution scale is 1x (67=480p, 75=540p, "
++              "100=720p)",
++              Range{50, 100}, kInitOnly);
+   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
+   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
+               "Fill half pixel offset during resolution scale resolve");

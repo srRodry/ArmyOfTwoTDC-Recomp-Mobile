@@ -41,6 +41,7 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("driver = \"vulkan\""));
         assertTrue(toml.contains("anisotropic_override = 3"));
         assertTrue(toml.contains("[gpu.xenos]"));
+        assertTrue(toml.contains("draw_resolution_percent = 75"));
         assertTrue(toml.contains("ao2dc_disable_ssao = true"));
         assertTrue(toml.contains("ao2dc_async_occlusion_queries = true"));
         assertTrue(toml.contains("readback_resolve_formats = \"38\""));
@@ -55,7 +56,7 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("log_debug_messages = false"));
         assertTrue(toml.contains("async_skip_incomplete_frames = false"));
         assertTrue(toml.contains("submit_on_primary_buffer_end = false"));
-        assertTrue(toml.contains("mid_frame_submission_draws = 600"));
+        assertTrue(toml.contains("mid_frame_submission_draws = 1500"));
         assertTrue(toml.contains("drained_submission_draws = 100"));
         assertTrue(toml.contains("mobile_ps_fp16 = false"));
         assertTrue(toml.contains("adrenotools_turbo = false"));

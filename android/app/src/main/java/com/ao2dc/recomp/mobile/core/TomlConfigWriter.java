@@ -30,6 +30,16 @@ public final class TomlConfigWriter {
             String pipelineCachePath) {
         int resHeight = Math.max(360, Math.min(1080, s.resolutionHeight));
         int scale = resHeight >= 1080 ? 2 : 1;
+        int drawResolutionPercent;
+        if (scale > 1 || resHeight >= 720) {
+            drawResolutionPercent = 100;
+        } else if (resHeight <= 360) {
+            drawResolutionPercent = 50;
+        } else if (resHeight <= 480) {
+            drawResolutionPercent = 67;
+        } else {
+            drawResolutionPercent = 75;
+        }
         int fpsCap = (s.targetFps == 40 || s.targetFps == 60) ? s.targetFps : 30;
         int catchUp = Math.max(0, Math.min(8, s.catchUpSteps));
         int anisoLevel = mapAnisotropyToRexLevel(s.anisotropy);
@@ -69,6 +79,7 @@ public final class TomlConfigWriter {
         sb.append("[gpu.xenos]\n");
         sb.append("present_letterbox = ").append(!s.fillScreen).append('\n');
         sb.append("swap_post_effect = \"").append(aa).append("\"\n");
+        sb.append("draw_resolution_percent = ").append(drawResolutionPercent).append('\n');
         sb.append("readback_resolve = \"fast\"\n");
         sb.append("readback_resolve_formats = \"38\"\n");
         sb.append("readback_resolve_small_bytes = 16384\n");
@@ -92,7 +103,7 @@ public final class TomlConfigWriter {
         sb.append("log_debug_messages = false\n");
         sb.append("async_skip_incomplete_frames = false\n");
         sb.append("submit_on_primary_buffer_end = false\n");
-        sb.append("mid_frame_submission_draws = 600\n");
+        sb.append("mid_frame_submission_draws = 1500\n");
         sb.append("drained_submission_draws = 100\n");
         sb.append("mobile_ps_fp16 = ").append(s.psFp16).append('\n');
         sb.append("adrenotools_turbo = ").append(s.adrenoTurbo && gpu != null && gpu.supportsAdrenoTools).append('\n');
