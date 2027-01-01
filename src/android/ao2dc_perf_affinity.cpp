@@ -174,46 +174,11 @@ float ReadSocTemperatureC() {
 
 void ApplyPerformanceThreadHints() {
 #if defined(__ANDROID__) || defined(__linux__)
-  // Discover big/prime CPU cluster via sysfs max clock frequencies.
-  struct CoreFreq {
-    int cpu;
-    long max_khz;
-  };
-  std::vector<CoreFreq> cores;
-  for (int cpu = 0; cpu < 32; ++cpu) {
-    char path[128];
-    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq",
-                  cpu);
-    std::ifstream in(path);
-    long khz = 0;
-    if (in >> khz && khz > 0) {
-      cores.push_back({cpu, khz});
-    }
-  }
-  if (cores.size() >= 4) {
-    long max_khz = 0;
-    long min_khz = cores[0].max_khz;
-    for (const auto& c : cores) {
-      max_khz = std::max(max_khz, c.max_khz);
-      min_khz = std::min(min_khz, c.max_khz);
-    }
-    // Pin onto non-LITTLE cores (big + prime cluster) when heterogeneous big.LITTLE is detected.
-    if (max_khz > min_khz) {
-      const long threshold = min_khz + ((max_khz - min_khz) / 3);
-      cpu_set_t set;
-      CPU_ZERO(&set);
-      int pinned = 0;
-      for (const auto& c : cores) {
-        if (c.max_khz >= threshold) {
-          CPU_SET(c.cpu, &set);
-          ++pinned;
-        }
-      }
-      if (pinned > 0) {
-        sched_setaffinity(0, sizeof(set), &set);
-      }
-    }
-  }
+  // Do NOT call sched_setaffinity() on the main thread before TitleRuntime spawns guest threads:
+  // Linux clone() inherits the affinity mask onto all 15+ Frostbite 2 JobManager/audio/Vulkan
+  // worker threads, starving the LITTLE cores and pushing the big/prime cluster to 90+ C thermal
+  // throttling (see OptXbox X360-0475). Let Android's EAS scheduler distribute across all cores
+  // while ADPF (APerformanceHintSession) guides frequency scaling for the target frame budget.
 
   const int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
   // Match ADPF target work duration to the active profile FPS (30 -> 33.3ms, 40 -> 25ms, 60 -> 16.6ms)

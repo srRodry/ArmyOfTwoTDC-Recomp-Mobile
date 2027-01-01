@@ -48,7 +48,7 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("async_shader_compilation = true"));
         assertTrue(toml.contains("gamma_render_target_as_unorm16 = false"));
         assertTrue(toml.contains("mobile_relaxed_shader_math = true"));
-        assertTrue(toml.contains("render_target_7e3_as_r11g11b10 = true"));
+        assertTrue(toml.contains("render_target_7e3_as_r11g11b10 = false"));
         assertTrue(toml.contains("texture_fetch = \"fast\""));
         assertTrue(toml.contains("swap_post_effect = \"fxaa\""));
         assertTrue(toml.contains("[gpu.vulkan]"));
@@ -57,7 +57,7 @@ public final class TomlConfigWriterTest {
         assertTrue(toml.contains("submit_on_primary_buffer_end = false"));
         assertTrue(toml.contains("mid_frame_submission_draws = 600"));
         assertTrue(toml.contains("drained_submission_draws = 100"));
-        assertTrue(toml.contains("mobile_ps_fp16 = true"));
+        assertTrue(toml.contains("mobile_ps_fp16 = false"));
         assertTrue(toml.contains("adrenotools_turbo = false"));
         assertTrue(toml.contains("sparse_shared_memory = false"));
         assertTrue(toml.contains("require_vertex_pipeline_stores_and_atomics = false"));

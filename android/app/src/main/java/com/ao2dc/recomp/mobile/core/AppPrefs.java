@@ -42,8 +42,8 @@ public final class AppPrefs {
         public boolean showPerfHud = true;
         public boolean lowLatencyAudio = true;
         public boolean mountHdPack = true;
-        public boolean psFp16 = true;
-        public boolean rt7e3R11G11B10 = true;
+        public boolean psFp16 = false;
+        public boolean rt7e3R11G11B10 = false;
         public boolean adrenoTurbo = true;
 
         // Vulkan Driver & GPU quirks
@@ -71,7 +71,7 @@ public final class AppPrefs {
         public String language = "auto";
     }
 
-    private static final int PREFS_SCHEMA_VERSION = 6;
+    private static final int PREFS_SCHEMA_VERSION = 7;
 
     private final SharedPreferences sp;
 
@@ -96,12 +96,13 @@ public final class AppPrefs {
         s.mountHdPack = sp.getBoolean("mountHdPack", true);
         int schemaVersion = sp.getInt("prefs_schema_version", 1);
         if (schemaVersion < PREFS_SCHEMA_VERSION) {
-            // v2.4 -> v2.5 migration: enable FP16 PS + 7e3 R11G11B10 + Adreno turbo defaults
-            // while keeping battery_30 lightweight (catchUpSteps=1, mountHdPack=false, turbo=false).
+            // v2.6 migration: disable psFp16 & rt7e3R11G11B10 by default (Frostbite 2 deferred
+            // lighting/fog requires FP32 PS + 7e3 2-bit alpha), and enable adrenoTurbo on all
+            // presets so Turnip does not get trapped at idle KGSL clocks.
             s.asyncShaders = true;
-            s.psFp16 = true;
-            s.rt7e3R11G11B10 = PRESET_BATTERY_30.equals(s.preset) || PRESET_BALANCED_540.equals(s.preset);
-            s.adrenoTurbo = !PRESET_BATTERY_30.equals(s.preset);
+            s.psFp16 = false;
+            s.rt7e3R11G11B10 = false;
+            s.adrenoTurbo = true;
             if (PRESET_BATTERY_30.equals(s.preset)) {
                 s.catchUpSteps = 1;
                 s.mountHdPack = false;
@@ -110,17 +111,17 @@ public final class AppPrefs {
             }
             sp.edit()
                     .putBoolean("asyncShaders", true)
-                    .putBoolean("psFp16", s.psFp16)
-                    .putBoolean("rt7e3R11G11B10", s.rt7e3R11G11B10)
-                    .putBoolean("adrenoTurbo", s.adrenoTurbo)
+                    .putBoolean("psFp16", false)
+                    .putBoolean("rt7e3R11G11B10", false)
+                    .putBoolean("adrenoTurbo", true)
                     .putInt("catchUpSteps", s.catchUpSteps)
                     .putBoolean("mountHdPack", s.mountHdPack)
                     .putInt("prefs_schema_version", PREFS_SCHEMA_VERSION)
                     .apply();
         } else {
             s.asyncShaders = sp.getBoolean("asyncShaders", true);
-            s.psFp16 = sp.getBoolean("psFp16", true);
-            s.rt7e3R11G11B10 = sp.getBoolean("rt7e3R11G11B10", true);
+            s.psFp16 = sp.getBoolean("psFp16", false);
+            s.rt7e3R11G11B10 = sp.getBoolean("rt7e3R11G11B10", false);
             s.adrenoTurbo = sp.getBoolean("adrenoTurbo", true);
         }
 
@@ -194,7 +195,9 @@ public final class AppPrefs {
         s.asyncOcclusion = true;
         s.asyncShaders = true;
         s.bigCoreAdpf = true;
-        s.psFp16 = true;
+        s.psFp16 = false;
+        s.rt7e3R11G11B10 = false;
+        s.adrenoTurbo = true;
 
         boolean highEnd = gpu != null && (gpu.tier == GpuProfiler.PerformanceTier.FLAGSHIP);
         switch (presetId) {
@@ -205,8 +208,6 @@ public final class AppPrefs {
                 s.postAa = "none";
                 s.anisotropy = 2;
                 s.mountHdPack = false;
-                s.rt7e3R11G11B10 = true;
-                s.adrenoTurbo = false;
                 break;
             case PRESET_PERF_40:
                 s.resolutionHeight = highEnd ? 720 : 540;
@@ -215,8 +216,6 @@ public final class AppPrefs {
                 s.postAa = "fxaa";
                 s.anisotropy = 4;
                 s.mountHdPack = true;
-                s.rt7e3R11G11B10 = false;
-                s.adrenoTurbo = true;
                 break;
             case PRESET_MAX_60:
                 s.resolutionHeight = highEnd ? 720 : 540;
@@ -225,8 +224,6 @@ public final class AppPrefs {
                 s.postAa = highEnd ? "fxaa" : "none";
                 s.anisotropy = highEnd ? 8 : 4;
                 s.mountHdPack = true;
-                s.rt7e3R11G11B10 = false;
-                s.adrenoTurbo = true;
                 break;
             case PRESET_BALANCED_540:
             default:
@@ -237,8 +234,6 @@ public final class AppPrefs {
                 s.postAa = "fxaa";
                 s.anisotropy = 4;
                 s.mountHdPack = true;
-                s.rt7e3R11G11B10 = true;
-                s.adrenoTurbo = true;
                 break;
         }
     }

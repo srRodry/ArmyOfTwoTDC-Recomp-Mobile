@@ -173,7 +173,7 @@ index f83a358..0516649 100644
    RenderDocAPI* GetRenderDocAPI() const { return renderdoc_api_.get(); }
  
 diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
-index a5a8cef..f04d5e3 100644
+index a5a8cef..6fcdeb4 100644
 --- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
 +++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
 @@ -34,6 +34,21 @@ class VulkanSettings : public SettingOwner {
@@ -188,7 +188,7 @@ index a5a8cef..f04d5e3 100644
 +              "For the first 16 submissions after a full GPU drain, submit every this many draws "
 +              "so the GPU resumes work immediately (0 disables)",
 +              Range{0, 10000});
-+  REX_SETTING(bool, mobile_ps_fp16, REX_PLATFORM_ANDROID,
++  REX_SETTING(bool, mobile_ps_fp16, false,
 +              "Decorate safe pixel-shader float arithmetic with SPIR-V RelaxedPrecision (FP16) "
 +              "while keeping texture coords, depth, and overflow-prone math at FP32",
 +              kRequiresRestart);
