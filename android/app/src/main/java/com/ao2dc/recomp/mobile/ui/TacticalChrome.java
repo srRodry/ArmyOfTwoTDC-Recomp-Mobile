@@ -187,36 +187,55 @@ public final class TacticalChrome {
             canvas.drawPath(outerPath, fillPaint);
             fillPaint.setShader(null);
 
-            // Subtle inner highlight bevel
-            innerPaint.setColor(innerCol);
-            innerPaint.setStrokeWidth(0.9f * d);
-            canvas.drawPath(innerPath, innerPaint);
-
-            // Optional tactical chevrons on CRIMSON_CTA (>>> <<<)
-            if (style == PlateStyle.CRIMSON_CTA && w > 120f * d) {
-                accentPaint.setStyle(Paint.Style.STROKE);
-                accentPaint.setStrokeWidth(2.4f * d);
-                accentPaint.setStrokeCap(Paint.Cap.SQUARE);
-                accentPaint.setColor(0x55FF9F43);
-                float cy = (t + b) * 0.5f;
-                float chH = Math.min(10f * d, (b - t) * 0.24f);
-                for (int i = 0; i < 3; i++) {
-                    float lx = l + (12f + i * 7.5f) * d;
-                    canvas.drawLine(lx, cy - chH, lx + chH * 0.7f, cy, accentPaint);
-                    canvas.drawLine(lx + chH * 0.7f, cy, lx, cy + chH, accentPaint);
-                    float rx = r - (12f + i * 7.5f) * d;
-                    canvas.drawLine(rx, cy - chH, rx - chH * 0.7f, cy, accentPaint);
-                    canvas.drawLine(rx - chH * 0.7f, cy, rx, cy + chH, accentPaint);
-                }
+            // Subtle weathered brushed steel horizontal grain + top specular sheen
+            canvas.save();
+            canvas.clipPath(outerPath);
+            accentPaint.setStyle(Paint.Style.STROKE);
+            accentPaint.setStrokeWidth(0.75f * d);
+            accentPaint.setColor(0x0FFFFFFF);
+            float grainStep = 6.5f * d;
+            for (float gy = t + 3f * d; gy < b; gy += grainStep) {
+                canvas.drawLine(l, gy, r, gy, accentPaint);
             }
+            // Top metallic bevel sheen
+            fillPaint.setShader(new LinearGradient(l, t, l, t + Math.min(18f * d, (b - t) * 0.35f),
+                    0x22FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            canvas.drawRect(l, t, r, t + Math.min(18f * d, (b - t) * 0.35f), fillPaint);
+            fillPaint.setShader(null);
 
-            // Hazard stripes along top corners of CONSOLE_FRAME
-            if (style == PlateStyle.CONSOLE_FRAME && w > 180f * d) {
+            // Hazard stripes along top/bottom rails of CRIMSON_CTA, SECONDARY_CTA, and CONSOLE_FRAME
+            if (style == PlateStyle.CRIMSON_CTA && w > 120f * d) {
+                float railH = Math.max(4.5f * d, (b - t) * 0.085f);
+                accentPaint.setStyle(Paint.Style.FILL);
+                accentPaint.setColor(0x8818120B);
+                canvas.drawRect(l, t, r, t + railH, accentPaint);
+                canvas.drawRect(l, b - railH, r, b, accentPaint);
+                accentPaint.setColor(0xBBF59E0B);
+                float period = 10f * d;
+                for (float hx = l - period; hx < r + period; hx += period) {
+                    canvas.drawLine(hx, t + railH, hx + 4.5f * d, t, accentPaint);
+                    canvas.drawLine(hx, b, hx + 4.5f * d, b - railH, accentPaint);
+                }
+                accentPaint.setStyle(Paint.Style.STROKE);
+                accentPaint.setStrokeWidth(2.6f * d);
+                accentPaint.setStrokeCap(Paint.Cap.SQUARE);
+                accentPaint.setColor(0x99FFB74D);
+                float cy = (t + b) * 0.5f;
+                float chH = Math.min(11f * d, (b - t) * 0.23f);
+                for (int i = 0; i < 3; i++) {
+                    float lx = l + (13f + i * 7.5f) * d;
+                    canvas.drawLine(lx, cy - chH, lx + chH * 0.68f, cy, accentPaint);
+                    canvas.drawLine(lx + chH * 0.68f, cy, lx, cy + chH, accentPaint);
+                    float rx = r - (13f + i * 7.5f) * d;
+                    canvas.drawLine(rx, cy - chH, rx - chH * 0.68f, cy, accentPaint);
+                    canvas.drawLine(rx - chH * 0.68f, cy, rx, cy + chH, accentPaint);
+                }
+            } else if (style == PlateStyle.CONSOLE_FRAME && w > 180f * d) {
                 accentPaint.setStyle(Paint.Style.STROKE);
                 accentPaint.setStrokeWidth(3.2f * d);
-                accentPaint.setColor(0xAA785826);
-                float y1 = t + 6f * d;
-                float y2 = t + 15f * d;
+                accentPaint.setColor(0xBB946A28);
+                float y1 = t + 5f * d;
+                float y2 = t + 14f * d;
                 for (int i = 0; i < 5; i++) {
                     float lx = l + (22f + i * 7f) * d;
                     canvas.drawLine(lx, y2, lx + 5f * d, y1, accentPaint);
@@ -224,35 +243,57 @@ public final class TacticalChrome {
                     canvas.drawLine(rx, y2, rx - 5f * d, y1, accentPaint);
                 }
             }
+            canvas.restore();
+
+            // Subtle inner highlight bevel
+            innerPaint.setColor(innerCol);
+            innerPaint.setStrokeWidth(1.0f * d);
+            canvas.drawPath(innerPath, innerPaint);
 
             // Primary metallic border
             borderPaint.setColor(borderCol);
             borderPaint.setStrokeWidth(strokeW);
             canvas.drawPath(outerPath, borderPaint);
 
-            // Side amber micro-tabs on active & gunmetal cards
-            if (style == PlateStyle.AMBER_ACTIVE || style == PlateStyle.CRIMSON_CTA) {
+            // Side amber/fire micro-tabs on active & CTA cards
+            if (style == PlateStyle.AMBER_ACTIVE || style == PlateStyle.CRIMSON_CTA
+                    || style == PlateStyle.EMERALD_READY) {
                 accentPaint.setStyle(Paint.Style.FILL);
                 accentPaint.setColor(borderCol);
                 float midY = (t + b) * 0.5f;
-                float tabH = Math.min(10f * d, (b - t) * 0.22f);
-                canvas.drawRect(l - 1f * d, midY - tabH, l + 2f * d, midY + tabH, accentPaint);
-                canvas.drawRect(r - 2f * d, midY - tabH, r + 1f * d, midY + tabH, accentPaint);
+                float tabH = Math.min(11f * d, (b - t) * 0.24f);
+                canvas.drawRect(l - 1f * d, midY - tabH, l + 2.2f * d, midY + tabH, accentPaint);
+                canvas.drawRect(r - 2.2f * d, midY - tabH, r + 1f * d, midY + tabH, accentPaint);
             }
 
-            // 4 corner metallic rivets
+            // 3D beveled metallic corner rivets (+ mid-edge bolts on wide cards)
             if (showRivets && w > 48f * d && h > 28f * d) {
                 float inset = Math.max(chamf * 0.85f, 7f * d);
-                float rvR = 1.6f * d;
-                int rivetCol = (style == PlateStyle.AMBER_ACTIVE || style == PlateStyle.CRIMSON_CTA)
-                        ? 0xCCFFC457 : 0x997B8A9E;
-                accentPaint.setStyle(Paint.Style.FILL);
-                accentPaint.setColor(rivetCol);
-                canvas.drawCircle(l + inset, t + inset, rvR, accentPaint);
-                canvas.drawCircle(r - inset, t + inset, rvR, accentPaint);
-                canvas.drawCircle(l + inset, b - inset, rvR, accentPaint);
-                canvas.drawCircle(r - inset, b - inset, rvR, accentPaint);
+                boolean warm = (style == PlateStyle.AMBER_ACTIVE || style == PlateStyle.CRIMSON_CTA);
+                drawRivet(canvas, l + inset, t + inset, warm);
+                drawRivet(canvas, r - inset, t + inset, warm);
+                drawRivet(canvas, l + inset, b - inset, warm);
+                drawRivet(canvas, r - inset, b - inset, warm);
+                if (w > 165f * d) {
+                    float midX = (l + r) * 0.5f;
+                    drawRivet(canvas, midX, t + 5.5f * d, warm);
+                    drawRivet(canvas, midX, b - 5.5f * d, warm);
+                }
             }
+        }
+
+        private void drawRivet(Canvas canvas, float cx, float cy, boolean warm) {
+            float rvR = 2.1f * d;
+            accentPaint.setStyle(Paint.Style.FILL);
+            // Dark recessed socket
+            accentPaint.setColor(0xCC0A0D12);
+            canvas.drawCircle(cx, cy, rvR + 0.8f * d, accentPaint);
+            // Metallic bolt head
+            accentPaint.setColor(warm ? 0xE6F59E0B : 0xCC7B8A9E);
+            canvas.drawCircle(cx, cy, rvR, accentPaint);
+            // Top-left specular glint
+            accentPaint.setColor(warm ? 0xFFFFF3C4 : 0xCCDAE4F2);
+            canvas.drawCircle(cx - rvR * 0.30f, cy - rvR * 0.30f, rvR * 0.36f, accentPaint);
         }
 
         @Override public void setAlpha(int alpha) {}

@@ -49,6 +49,8 @@ public final class LauncherActivity extends AppCompatActivity {
     private GpuProfiler.GpuProfile gpuProfile;
     private AppPrefs.SettingsSnapshot settings;
 
+    private TacticalBackdropView backdropView;
+    private View gpuStatusDot;
     private TextView txtGpuBadge;
     private LinearLayout readinessCard;
     private TextView txtReadinessTitle;
@@ -85,6 +87,7 @@ public final class LauncherActivity extends AppCompatActivity {
 
         buildTacticalCockpit();
         syncUi();
+        startAmbientAnimations();
     }
 
     @Override
@@ -92,17 +95,78 @@ public final class LauncherActivity extends AppCompatActivity {
         super.onResume();
         settings = prefs.load();
         syncUi();
+        if (backdropView != null) {
+            backdropView.setAnimationsEnabled(true);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (backdropView != null) {
+            backdropView.setAnimationsEnabled(false);
+        }
+        super.onPause();
     }
 
     private int dp(int v) {
         return TacticalUiHelper.dp(this, v);
     }
 
+    private void attachCombatFeedback(View view) {
+        view.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.955f).scaleY(0.955f).setDuration(75).start();
+                if (backdropView != null) {
+                    int[] loc = new int[2];
+                    v.getLocationOnScreen(loc);
+                    int[] rootLoc = new int[2];
+                    backdropView.getLocationOnScreen(rootLoc);
+                    backdropView.triggerImpactBurst(
+                            loc[0] - rootLoc[0] + ev.getX(),
+                            loc[1] - rootLoc[1] + ev.getY());
+                }
+            } else if (act == android.view.MotionEvent.ACTION_UP
+                    || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f))
+                        .setDuration(180).start();
+            }
+            return false;
+        });
+    }
+
+    private void startAmbientAnimations() {
+        if (btnPlay != null) {
+            android.animation.ObjectAnimator pulseX =
+                    android.animation.ObjectAnimator.ofFloat(btnPlay, "scaleX", 1f, 1.018f, 1f);
+            pulseX.setDuration(1650);
+            pulseX.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            pulseX.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            pulseX.start();
+
+            android.animation.ObjectAnimator pulseY =
+                    android.animation.ObjectAnimator.ofFloat(btnPlay, "scaleY", 1f, 1.032f, 1f);
+            pulseY.setDuration(1650);
+            pulseY.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            pulseY.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            pulseY.start();
+        }
+        if (gpuStatusDot != null) {
+            android.animation.ObjectAnimator dotPulse =
+                    android.animation.ObjectAnimator.ofFloat(gpuStatusDot, "alpha", 0.35f, 1f, 0.35f);
+            dotPulse.setDuration(1200);
+            dotPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            dotPulse.start();
+        }
+    }
+
     private void buildTacticalCockpit() {
         FrameLayout root = new FrameLayout(this);
 
-        // Layer 0: Atmospheric Army of Two dark battlefield backdrop
-        root.addView(new TacticalBackdropView(this), new FrameLayout.LayoutParams(
+        // Layer 0: Live animated Army of Two combat backdrop (fire, tracers, muzzle flash, dust)
+        backdropView = new TacticalBackdropView(this);
+        root.addView(backdropView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Layer 1: Main vertical cockpit layout (Header + 2-pane content + Bottom telemetry bar)
@@ -215,11 +279,11 @@ public final class LauncherActivity extends AppCompatActivity {
         gpuPill.setBackground(TacticalChrome.plate(this, PlateStyle.EMERALD_PILL, false));
         gpuPill.setPadding(dp(10), dp(5), dp(12), dp(5));
 
-        View dot = new View(this);
-        dot.setBackgroundColor(0xFF4CE088);
+        gpuStatusDot = new View(this);
+        gpuStatusDot.setBackgroundColor(0xFF4CE088);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
         dotLp.setMarginEnd(dp(6));
-        gpuPill.addView(dot, dotLp);
+        gpuPill.addView(gpuStatusDot, dotLp);
 
         txtGpuBadge = new TextView(this);
         txtGpuBadge.setTextColor(0xFFA7F3D0);
@@ -310,11 +374,10 @@ public final class LauncherActivity extends AppCompatActivity {
         secLabel.setLetterSpacing(0.08f);
         secRow.addView(secLabel);
 
-        View secLine = new View(this);
-        secLine.setBackgroundColor(0x4464748B);
-        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
+        TacticalWidgets.TacticalHazardBarView secHazard = new TacticalWidgets.TacticalHazardBarView(this);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(0, dp(4), 1f);
         slLp.setMarginStart(dp(8));
-        secRow.addView(secLine, slLp);
+        secRow.addView(secHazard, slLp);
         col.addView(secRow, secLp);
 
         // 3. 2x2 Performance Preset Cards
@@ -362,6 +425,7 @@ public final class LauncherActivity extends AppCompatActivity {
         btnPlay.setClickable(true);
         btnPlay.setFocusable(true);
         btnPlay.setOnClickListener(v -> onPlayPressed());
+        attachCombatFeedback(btnPlay);
 
         LinearLayout playTextCol = new LinearLayout(this);
         playTextCol.setOrientation(LinearLayout.VERTICAL);
@@ -407,6 +471,7 @@ public final class LauncherActivity extends AppCompatActivity {
             i.putExtra(LayoutEditorActivity.EXTRA_START_IN_EDIT_MODE, false);
             startActivity(i);
         });
+        attachCombatFeedback(btnPreview);
 
         TacticalIconView padIco = new TacticalIconView(this, IconKind.GAMEPAD_SMALL, 0xFFF5A623, 0xFFF5A623);
         LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(dp(18), dp(18));
@@ -438,6 +503,7 @@ public final class LauncherActivity extends AppCompatActivity {
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(click);
+        attachCombatFeedback(card);
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -486,12 +552,11 @@ public final class LauncherActivity extends AppCompatActivity {
         hTitle.setLetterSpacing(0.08f);
         hdr.addView(hTitle);
 
-        View hLine = new View(this);
-        hLine.setBackgroundColor(0x4464748B);
-        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(0, dp(1), 1f);
+        TacticalWidgets.TacticalHazardBarView hHazard = new TacticalWidgets.TacticalHazardBarView(this);
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(0, dp(4), 1f);
         hlLp.setMarginStart(dp(8));
         hlLp.setMarginEnd(dp(8));
-        hdr.addView(hLine, hlLp);
+        hdr.addView(hHazard, hlLp);
 
         TextView hCode = new TextView(this);
         hCode.setText("TACTICAL HUB // CT-01");
@@ -552,6 +617,7 @@ public final class LauncherActivity extends AppCompatActivity {
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(click);
+        attachCombatFeedback(card);
 
         TacticalIconView iv = new TacticalIconView(this, icon);
         card.addView(iv, new LinearLayout.LayoutParams(dp(30), dp(30)));

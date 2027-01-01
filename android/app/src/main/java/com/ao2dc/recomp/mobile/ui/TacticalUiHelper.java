@@ -44,9 +44,14 @@ public final class TacticalUiHelper {
 
     /** Creates the standard scrollable screen skeleton with a tactical top header and back action. */
     public static LinearLayout buildScreenScaffold(Activity activity, String title) {
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(activity);
+        TacticalWidgets.TacticalBackdropView bg = new TacticalWidgets.TacticalBackdropView(activity);
+        bg.setDimmer(true);
+        frame.addView(bg, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ContextCompat.getColor(activity, R.color.ao2_bg_obsidian));
         int pad = dp(activity, 16);
         root.setPadding(pad, dp(activity, 12), pad, dp(activity, 12));
 
@@ -82,12 +87,11 @@ public final class TacticalUiHelper {
 
         root.addView(bar);
 
-        View divider = new View(activity);
-        divider.setBackgroundColor(ContextCompat.getColor(activity, R.color.ao2_border_steel));
+        TacticalWidgets.TacticalHazardBarView hazard = new TacticalWidgets.TacticalHazardBarView(activity);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 4));
         dlp.bottomMargin = dp(activity, 10);
-        root.addView(divider, dlp);
+        root.addView(hazard, dlp);
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
@@ -98,7 +102,9 @@ public final class TacticalUiHelper {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        activity.setContentView(root);
+        frame.addView(root, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        activity.setContentView(frame);
         return content;
     }
 
