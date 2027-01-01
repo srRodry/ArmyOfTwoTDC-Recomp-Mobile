@@ -82,6 +82,7 @@ public final class TomlConfigWriter {
         sb.append("execute_unclipped_draw_vs_on_cpu = true\n");
         sb.append("gamma_render_target_as_unorm16 = false\n");
         sb.append("mobile_relaxed_shader_math = true\n");
+        sb.append("render_target_7e3_as_r11g11b10 = ").append(s.rt7e3R11G11B10).append('\n');
         sb.append("vertex_math = \"fast\"\n");
         sb.append("texture_fetch = \"fast\"\n");
         sb.append("force_convert_quad_lists_to_triangle_lists = ").append(vsExpand).append('\n');
@@ -91,6 +92,10 @@ public final class TomlConfigWriter {
         sb.append("log_debug_messages = false\n");
         sb.append("async_skip_incomplete_frames = false\n");
         sb.append("submit_on_primary_buffer_end = false\n");
+        sb.append("mid_frame_submission_draws = 600\n");
+        sb.append("drained_submission_draws = 100\n");
+        sb.append("mobile_ps_fp16 = ").append(s.psFp16).append('\n');
+        sb.append("adrenotools_turbo = ").append(s.adrenoTurbo && gpu != null && gpu.supportsAdrenoTools).append('\n');
         sb.append("sparse_shared_memory = false\n");
         sb.append("require_vertex_pipeline_stores_and_atomics = false\n");
         sb.append("require_geometry_shader = false\n");

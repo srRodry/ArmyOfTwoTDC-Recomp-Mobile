@@ -67,6 +67,9 @@
     <string name="opt_big_core_adpf">Big-Core Thread Affinity + Android ADPF Hint</string>
     <string name="opt_perf_hud">Show In-Game Performance HUD (FPS / 1% Low / Temp)</string>
     <string name="opt_audio_latency">Low-Latency Stereo Audio Buffer</string>
+    <string name="opt_ps_fp16">FP16 Pixel Shaders (RelaxedPrecision, Faster ALU)</string>
+    <string name="opt_7e3_r11g11b10">32-bit HDR Targets (R11G11B10, Half Bandwidth)</string>
+    <string name="opt_adreno_turbo">Adreno GPU Turbo Clocks (KGSL Auto-Reassert)</string>
     <string name="opt_catchup_steps">Frame Catch-Up Steps (High FPS Smoothness)</string>
     <string name="btn_save_settings">Apply &amp; Write ao2dc.toml</string>
     <string name="msg_settings_saved">Settings saved and ao2dc.toml updated.</string>

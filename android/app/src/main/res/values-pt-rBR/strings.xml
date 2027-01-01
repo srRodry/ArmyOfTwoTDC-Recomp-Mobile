@@ -67,6 +67,9 @@
     <string name="opt_big_core_adpf">Afinidade em Núcleos Big/Prime + Android ADPF</string>
     <string name="opt_perf_hud">Mostrar HUD de Desempenho (FPS / 1% Low / Temp)</string>
     <string name="opt_audio_latency">Buffer de Áudio Estéreo de Baixa Latência</string>
+    <string name="opt_ps_fp16">Shaders FP16 (RelaxedPrecision, +FPS na GPU)</string>
+    <string name="opt_7e3_r11g11b10">HDR Compacto 32-bit (R11G11B10, -50% Banda)</string>
+    <string name="opt_adreno_turbo">Turbo de Clock Adreno (KGSL c/ Reativação)</string>
     <string name="opt_catchup_steps">Passos de Catch-Up de Quadro (Estabilidade em 60 FPS)</string>
     <string name="btn_save_settings">Aplicar e Salvar ao2dc.toml</string>
     <string name="msg_settings_saved">Configurações salvas e ao2dc.toml atualizado.</string>

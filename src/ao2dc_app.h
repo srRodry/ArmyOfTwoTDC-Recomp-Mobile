@@ -98,6 +98,9 @@ class Ao2dcApp final : public rex::app::TitleApp {
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.log_debug_messages", "false"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.async_skip_incomplete_frames", "false"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.submit_on_primary_buffer_end", "false"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.mid_frame_submission_draws", "600"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.drained_submission_draws", "100"));
+    REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.mobile_ps_fp16", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.dynamic_rendering", "true"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.sparse_shared_memory", "false"));
     REX_TRY_VOID(SetSettingIfPresent(settings, "gpu.vulkan.require_geometry_shader", "false"));

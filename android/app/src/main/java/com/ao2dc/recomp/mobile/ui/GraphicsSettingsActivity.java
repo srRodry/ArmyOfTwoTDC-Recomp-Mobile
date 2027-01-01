@@ -80,6 +80,14 @@ public final class GraphicsSettingsActivity extends AppCompatActivity {
                 settings.asyncOcclusion, c -> settings.asyncOcclusion = c);
         TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_async_shaders),
                 settings.asyncShaders, c -> settings.asyncShaders = c);
+        TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_ps_fp16),
+                settings.psFp16, c -> settings.psFp16 = c);
+        TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_7e3_r11g11b10),
+                settings.rt7e3R11G11B10, c -> settings.rt7e3R11G11B10 = c);
+        if (gpu != null && gpu.supportsAdrenoTools) {
+            TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_adreno_turbo),
+                    settings.adrenoTurbo, c -> settings.adrenoTurbo = c);
+        }
         TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_big_core_adpf),
                 settings.bigCoreAdpf, c -> settings.bigCoreAdpf = c);
         TacticalUiHelper.addToggleRow(this, perfCard, getString(R.string.opt_perf_hud),
